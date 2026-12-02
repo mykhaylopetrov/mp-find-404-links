@@ -205,7 +205,6 @@
             </div>
             <div style="font-size:12px;color:#9a3412;margin-top:6px;background:#fffbeb;border:1px dashed #fcd34d;border-radius:8px;padding:6px 8px">Порівняння <code>host</code> йде строго: <code>sub.example.com</code> ≠ <code>example.com</code> — піддомен вважається зовнішнім.</div>
           </div>
-          <div style="margin-top:12px;font-size:13px;color:#64748b">Потрібен повний аудит без sitemap? Зверніться — додамо краулер за лінками.</div>
         </div>
 
         <div class="card" style="margin-top:16px;padding:16px;display:flex;gap:12px;align-items:center">
@@ -220,8 +219,7 @@
 <footer class="footer">
   <div class="container">
     <div class="footer-grid">
-      <div>© <?=date('Y')?> MP Find 404 Links • Зроблено для швидкого аудиту сайтів</div>
-      <div>PHP + HTML + CSS + JS • AJAX • sitemap.xml</div>
+      <div>© <?=date('Y')?> MP Find 404 Links</div>
     </div>
   </div>
 </footer>
