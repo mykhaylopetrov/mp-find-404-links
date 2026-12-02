@@ -55,7 +55,7 @@ if (!empty($_GET['site'])) {
       <nav class="nav">
         <span class="badge"><?= $e($t['nav_badge']) ?></span>
         <a href="#how"><?= $e($t['nav_how']) ?></a>
-        <span class="lang-switch" aria-label="Language">
+        <span class="lang-switch">
           <?php if ($lang === 'uk'): ?>
             <span class="lang-active">UA</span> | <a id="langLink" href="<?= $e($enUrl) ?>" hreflang="en">EN</a>
           <?php else: ?>
@@ -112,12 +112,12 @@ if (!empty($_GET['site'])) {
                   <option value="10000"><?= $e($t['limit_10000']) ?></option>
                   <option value="0"><?= $e($t['limit_none']) ?></option>
                 </select>
-                <span class="info-tip" tabindex="0" aria-label="<?= $e($t['limit_why']) ?>" data-tip="<?= $e($t['limit_why_tip']) ?>">?</span>
+                <span class="info-tip" tabindex="0" role="img" aria-label="<?= $e($t['limit_why']) ?>" data-tip="<?= $e($t['limit_why_tip']) ?>">?</span>
               </label>
               <label class="control has-info">
                 <input type="checkbox" id="skipExternal">
                 <?= $e($t['only_internal']) ?>
-                <span class="info-tip" tabindex="0" aria-label="<?= $e($t['only_internal_tip_label']) ?>" data-tip="<?= $e($t['only_internal_tip']) ?>">?</span>
+                <span class="info-tip" tabindex="0" role="img" aria-label="<?= $e($t['only_internal_tip_label']) ?>" data-tip="<?= $e($t['only_internal_tip']) ?>">?</span>
               </label>
               <button type="button" id="btnClear" class="btn btn-ghost btn-sm"><?= $e($t['btn_clear']) ?></button>
               <button type="button" id="btnClearCache" class="btn btn-ghost btn-sm" title="<?= $e($t['btn_clear_cache_title']) ?>" style="display:none"><?= $e($t['btn_clear_cache']) ?></button>
