@@ -60,6 +60,26 @@ $input = json_decode(file_get_contents('php://input'), true);
 if (!$input) $input = $_POST;
 $action = $input['action'] ?? $_GET['action'] ?? '';
 
+// Одна логіка для UK (/) та EN (/en/): мова лише змінює тексти помилок.
+$lang = strtolower($input['lang'] ?? $_GET['lang'] ?? 'uk');
+if (!in_array($lang, ['uk', 'en'], true)) $lang = 'uk';
+$MSG = [
+    'need_host' => ['uk' => 'Не вказано host', 'en' => 'Host is required'],
+    'need_host_data' => ['uk' => 'Не вказано host або data', 'en' => 'Host or data is required'],
+    'need_url' => ['uk' => 'Вкажіть URL сайту', 'en' => 'Enter a site URL'],
+    'bad_url' => ['uk' => 'Невірний формат URL', 'en' => 'Invalid URL format'],
+    'no_sitemap' => ['uk' => 'Sitemap не знайдено. Перевірте наявність файлу /sitemap.xml на сайті. Спроби: ', 'en' => 'Sitemap not found. Check for /sitemap.xml on the site. Tried: '],
+    'need_page' => ['uk' => 'Не вказано URL сторінки', 'en' => 'Page URL is required'],
+    'page_fail' => ['uk' => 'Не вдалося завантажити сторінку. Код: ', 'en' => 'Failed to load the page. Code: '],
+    'not_html' => ['uk' => 'Не HTML сторінка (', 'en' => 'Not an HTML page ('],
+    'need_link' => ['uk' => 'Не вказано URL посилання', 'en' => 'Link URL is required'],
+    'unknown' => ['uk' => 'Невідома дія: ', 'en' => 'Unknown action: '],
+];
+function msg($key) {
+    global $MSG, $lang;
+    return $MSG[$key][$lang] ?? $MSG[$key]['uk'] ?? $key;
+}
+
 function jsonResponse($data, $code = 200) {
     http_response_code($code);
     echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -288,7 +308,7 @@ function extractLinks($html, $baseUrl, &$skippedShare = 0) {
 // === CACHE ACTIONS ===
 if ($action === 'get_cache') {
     $host = trim($input['host'] ?? $input['site_url'] ?? '');
-    if (!$host) jsonResponse(['success'=>false,'error'=>'Не вказано host'],400);
+    if (!$host) jsonResponse(['success'=>false,'error'=>msg('need_host')],400);
     // normalize host
     $p = parse_url(normalizeUrl($host));
     $h = $p['host'] ?? $host;
@@ -299,7 +319,7 @@ if ($action === 'get_cache') {
 if ($action === 'save_cache') {
     $host = trim($input['host'] ?? '');
     $cacheData = $input['data'] ?? null;
-    if (!$host || !$cacheData) jsonResponse(['success'=>false,'error'=>'Не вказано host або data'],400);
+    if (!$host || !$cacheData) jsonResponse(['success'=>false,'error'=>msg('need_host_data')],400);
     $p = parse_url(normalizeUrl($host));
     $h = $p['host'] ?? $host;
     cacheSet($h, $cacheData);
@@ -323,10 +343,10 @@ if ($action === 'clear_all_cache') {
 
 if ($action === 'parse_sitemap') {
     $siteUrl = trim($input['url'] ?? '');
-    if (empty($siteUrl)) jsonResponse(['success' => false, 'error' => 'Вкажіть URL сайту'], 400);
+    if (empty($siteUrl)) jsonResponse(['success' => false, 'error' => msg('need_url')], 400);
     $siteUrl = normalizeUrl($siteUrl);
     $parsed = parse_url($siteUrl);
-    if (empty($parsed['host'])) jsonResponse(['success' => false, 'error' => 'Невірний формат URL'], 400);
+    if (empty($parsed['host'])) jsonResponse(['success' => false, 'error' => msg('bad_url')], 400);
 
     $base = $parsed['scheme'] . '://' . $parsed['host'];
     // also keep port if exists
@@ -362,7 +382,7 @@ if ($action === 'parse_sitemap') {
     if (!$foundXml) {
         jsonResponse([
             'success' => false,
-            'error' => 'Sitemap не знайдено. Перевірте наявність файлу /sitemap.xml на сайті. Спроби: ' . implode(', ', $candidates)
+            'error' => msg('no_sitemap') . implode(', ', $candidates)
         ], 404);
     }
 
@@ -401,7 +421,7 @@ if ($action === 'parse_sitemap') {
 
 if ($action === 'scan_page') {
     $pageUrl = trim($input['page_url'] ?? $input['url'] ?? '');
-    if (empty($pageUrl)) jsonResponse(['success' => false, 'error' => 'Не вказано URL сторінки'], 400);
+    if (empty($pageUrl)) jsonResponse(['success' => false, 'error' => msg('need_page')], 400);
     // Small delay server-side to be polite
     usleep(100000); // 100ms
     $res = fetchUrl($pageUrl, false, 12);
@@ -409,13 +429,13 @@ if ($action === 'scan_page') {
         // Try again with GET if HEAD was? Actually we did GET. So return error but still provide info
         jsonResponse([
             'success' => false,
-            'error' => 'Не вдалося завантажити сторінку. Код: ' . $res['code'],
+            'error' => msg('page_fail') . $res['code'],
             'code' => $res['code']
         ], 200);
     }
     // Check content type is html
     if ($res['content_type'] && stripos($res['content_type'], 'text/html') === false && stripos($res['content_type'], 'application/xhtml') === false) {
-        jsonResponse(['success' => true, 'links' => [], 'page_url' => $pageUrl, 'note' => 'Не HTML сторінка (' . $res['content_type'] . ')']);
+        jsonResponse(['success' => true, 'links' => [], 'page_url' => $pageUrl, 'note' => msg('not_html') . $res['content_type'] . ')']);
     }
     $skippedShare = 0;
     $links = extractLinks($res['body'], $pageUrl, $skippedShare);
@@ -439,7 +459,7 @@ if ($action === 'scan_page') {
 
 if ($action === 'check_link') {
     $linkUrl = trim($input['link_url'] ?? $input['url'] ?? '');
-    if (empty($linkUrl)) jsonResponse(['success' => false, 'error' => 'Не вказано URL посилання'], 400);
+    if (empty($linkUrl)) jsonResponse(['success' => false, 'error' => msg('need_link')], 400);
     // Шаринги не перевіряємо — вони дають хибні 404
     if (isShareLink($linkUrl)) {
         jsonResponse([
@@ -478,4 +498,4 @@ if ($action === 'check_link') {
     ]);
 }
 
-jsonResponse(['success' => false, 'error' => 'Невідома дія: ' . $action], 400);
+jsonResponse(['success' => false, 'error' => msg('unknown') . $action], 400);

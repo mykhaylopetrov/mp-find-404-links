@@ -2,6 +2,8 @@
 
 Сучасний, адаптивний сервіс на **PHP + HTML + CSS + JavaScript** для аудиту сайту на биті посилання. Всі сторінки беруться з `sitemap.xml`, кожне знайдене посилання перевіряється на `404`, результат — таблиця `бите посилання → сторінка-джерело`. Весь процес — через **AJAX без перезавантаження**, з делікатним режимом для хостингу та кешуванням на 7 днів.
 
+**Мови:** українська версія — `/` (`index.php`), англійська — `/en/` (`en/index.php`). Функціонал один для всіх версій: спільні `api.php`, `assets/js/app.js`, `assets/css/style.css`, тексти — через `lang/uk.php` / `lang/en.php` + `views/home.php`, мова помилок API — за полем `lang` у запиті. Кеш спільний для обох мов (ключ за host): перемкнувши мову, перевірка продовжиться з кешу — введений URL тягнеться через `?site=` та `localStorage mp404_last_url`, прогрес активного скану зберігається в `beforeunload`.
+
 ---
 
 ## 1. Що реалізовано
@@ -100,13 +102,17 @@
 
 ```
 /
-├── index.php          # UI, форма, hero-grid (flex-column), підключення style.css + xlsx-js-style CDN + app.js
-├── api.php            # JSON API: parse_sitemap, scan_page, check_link, get_cache, save_cache, clear_cache, clear_all_cache
+├── index.php          # UK entry (/) — тонкий bootstrap, тексти з lang/uk.php
+├── en/index.php       # EN entry (/en/) — той самий шаблон, тексти з lang/en.php
+├── views/home.php     # Спільний шаблон головної (використовують обидва entry)
+├── lang/uk.php        # Українські рядки (PHP-шаблон + window.I18N для JS)
+├── lang/en.php        # Англійські рядки (ті самі ключі)
+├── api.php            # JSON API: parse_sitemap, scan_page, check_link, get_cache, save_cache, clear_cache, clear_all_cache (мова помилок — за `lang` у запиті)
 ├── assets/css/style.css # Дизайн-система, hero-grid, info-tip, cache-alert
-├── assets/js/app.js   # AJAX, черги, кеш (localStorage+server), Excel (exportExcel, toCsv, rowHpt), стоп, ретраї
+├── assets/js/app.js   # AJAX, черги, кеш (localStorage+server), Excel (exportExcel, toCsv, rowHpt), стоп, ретраї — один файл для UK/EN (тексти з window.I18N)
 ├── cache/             # file cache site_<host>.json (створюється автоматично, 0775) + example-404-links-report.xlsx (приклад звіту)
 ├── readme.md
-└── robots.txt         # Allow: / , Disallow: /api.php
+└── robots.txt         # Allow: / + /en/ , Disallow: /api.php, /cache/
 ```
 
 ### API

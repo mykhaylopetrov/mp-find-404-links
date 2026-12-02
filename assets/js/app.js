@@ -1,6 +1,15 @@
 const $ = (s, r=document) => r.querySelector(s);
 const $$ = (s, r=document) => [...r.querySelectorAll(s)];
 
+// I18N: словник підставляє PHP (window.I18N), одна логіка для UK + EN.
+const LANG = window.APP_LANG || document.documentElement.lang || 'uk';
+const STR = window.I18N || {};
+const t = (k) => (STR[k] !== undefined ? STR[k] : k);
+const LOCALE = LANG === 'en' ? 'en-GB' : 'uk-UA';
+// Універсальний шлях до API: задає PHP (window.API_URL, враховує підпапку),
+// фолбек — виводимо з URL самого app.js, тому працює і в корені, і в підкаталозі.
+const API_URL = window.API_URL || (()=>{ try{ const u=new URL(document.currentScript && document.currentScript.src || '', location.href); return u.pathname.replace(/\/assets\/js\/app\.js$/, '/api.php'); }catch{ return 'api.php'; } })();
+
 const els = {
   form: $('#scanForm'),
   url: $('#siteUrl'),
@@ -33,6 +42,7 @@ const els = {
   pageLimit: $('#pageLimit'),
   kpiLimit: $('#kpiLimit'),
   skipExternal: $('#skipExternal'),
+  langLink: $('#langLink'),
 };
 
 let state = {
@@ -112,7 +122,7 @@ function clearAllCaches(){
   }catch{ return 0; }
 }
 function formatCacheDate(ts){
-  try{ return new Date(ts).toLocaleString('uk-UA'); }catch{ return '';}
+  try{ return new Date(ts).toLocaleString(LOCALE); }catch{ return '';}
 }
 function renderCacheInfo(host, cache, newCount){
   if(!cache){
@@ -130,11 +140,11 @@ function renderCacheInfo(host, cache, newCount){
     <div class="cache-alert">
       <span style="font-size:18px">📦</span>
       <div style="flex:1">
-        <div><b>Знайдено кеш для <code>${host}</code></b> — збережено ${when}</div>
-        <div style="margin-top:4px">Перевірено сторінок: <b>${scanned}${total?` / ${total}`:''}</b> • Унікальних посилань: <b>${(cache.linksMap||[]).length}</b> • Битих 404: <b>${broken}</b> ${failed?`• Не завантажено: <b style="color:#b91c1c">${failed}</b>`:''}</div>
-        ${typeof newCount==='number' ? `<div style="margin-top:6px;color:#0f172a"><b>Нових сторінок у sitemap:</b> ${newCount} — буде перевірено лише їх. <span style="color:#64748b">Решта візьметься з кешу.</span></div>` : ''}
+        <div><b>${t('cache_found')} <code>${host}</code></b> — ${t('cache_saved')} ${when}</div>
+        <div style="margin-top:4px">${t('cache_pages')} <b>${scanned}${total?` / ${total}`:''}</b> • ${t('cache_links')} <b>${(cache.linksMap||[]).length}</b> • ${t('cache_broken')} <b>${broken}</b> ${failed?`• ${t('cache_failed')} <b style="color:#b91c1c">${failed}</b>`:''}</div>
+        ${typeof newCount==='number' ? `<div style="margin-top:6px;color:#0f172a"><b>${t('cache_new')}</b> ${newCount} — ${t('cache_new_hint')} <span style="color:#64748b">${t('cache_rest')}</span></div>` : ''}
         <div class="cache-actions">
-          <span style="font-size:12px;color:#64748b">Кеш зберігається 7 днів в браузері та на сервері. Щоб перевірити все заново — очистіть кеш.</span>
+          <span style="font-size:12px;color:#64748b">${t('cache_note')}</span>
         </div>
       </div>
     </div>`;
@@ -145,6 +155,7 @@ function updateCacheButtons(){
     els.btnClearCache.style.display='none';
     els.btnClearAllCache.style.display='none';
     els.cacheInfo.style.display='none';
+    syncLangLink();
     return;
   }
   const host = getHostFromUrl(normalizeUrl(raw));
@@ -160,6 +171,26 @@ function updateCacheButtons(){
     els.btnClearAllCache.style.display = any ? 'inline-flex' : 'none';
     els.cacheInfo.style.display='none';
   }
+  syncLangLink();
+}
+
+// Перехід між мовами (UK↔EN) не губить сайт і кеш: кеш спільний (ключ за host),
+// а введений URL тягнеться через ?site= та mp404_last_url.
+const LANG_URL = window.LANG_URL || './';
+function syncLangLink(){
+  if(!els.langLink) return;
+  const raw = els.url.value.trim();
+  els.langLink.href = raw ? (LANG_URL + '?site=' + encodeURIComponent(raw)) : LANG_URL;
+}
+function rememberLastUrl(url){
+  try{ if(url) localStorage.setItem('mp404_last_url', url); }catch{}
+}
+function restoreLastUrl(){
+  if(els.url.value.trim()) return;
+  try{
+    const v = localStorage.getItem('mp404_last_url') || '';
+    if(v){ els.url.value = v; }
+  }catch{}
 }
 
 function log(msg, type='info'){
@@ -172,7 +203,7 @@ function log(msg, type='info'){
   els.log.appendChild(line);
   els.log.scrollTop = els.log.scrollHeight;
 }
-function setStep(t){ els.step.textContent = t; }
+function setStep(txt){ els.step.textContent = txt; }
 function setPct(pct, bar, txt){
   const v = Math.max(0, Math.min(100, Math.round(pct)));
   bar.style.width = v + '%';
@@ -181,14 +212,14 @@ function setPct(pct, bar, txt){
 function sleep(ms){ return new Promise(r=>setTimeout(r, ms + Math.random()*120)); }
 
 async function api(action, payload, signal){
-  const res = await fetch('api.php', {
+  const res = await fetch(API_URL, {
     method:'POST',
     headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({action, ...payload}),
+    body: JSON.stringify({action, lang: LANG, ...payload}),
     signal
   });
   const data = await res.json();
-  if(!res.ok && !data.success) throw new Error(data.error || 'Помилка запиту');
+  if(!res.ok && !data.success) throw new Error(data.error || t('request_error'));
   return data;
 }
 
@@ -247,7 +278,7 @@ function toCsv(){
 
 function rowHpt(pairs){
   // pairs: [[текст, ширинаКолонкиWch], ...] → висота рядка, щоб ВЕСЬ вміст було видно
-  // capacity із запасом 0.85 (пропорційний шрифт, кирилиця ширша) — краще трохи вищий рядок, ніж обрізаний текст
+  // capacity із запасом 0.85 (пропорційний шрифт, кирилиця ширша) — краще рядок трохи вищий, ніж обрізаний текст
   const estLines = (text, wch)=>{
     const s = String(text ?? '');
     const cap = Math.max(8, wch * 0.85);
@@ -256,25 +287,25 @@ function rowHpt(pairs){
     return total;
   };
   let m = 1;
-  for(const [t, w] of pairs) m = Math.max(m, estLines(t, w));
+  for(const [wd, w] of pairs) m = Math.max(m, estLines(wd, w));
   return Math.min(409, Math.max(18, Math.round(m * 15))); // 15pt = рядок Calibri 11; 409 = ліміт Excel
 }
 
 function exportExcel(){
   if(state.broken.length===0 && state.failedPages.length===0){
-    log('Немає даних для експорту (немає битих і немає помилок завантаження)', 'warn');
+    log(t('no_export'), 'warn');
     return;
   }
   const siteHost = (()=>{ try{ return new URL(els.url.value).host }catch{ return state.host || 'site' } })();
   const now = new Date();
-  const dateStr = now.toLocaleDateString('uk-UA') + ' ' + now.toLocaleTimeString();
+  const dateStr = now.toLocaleDateString(LOCALE) + ' ' + now.toLocaleTimeString();
 
   if(typeof XLSX !== 'undefined'){
     const wb = XLSX.utils.book_new();
 
     // Sheet 1: 404 Links (if any)
     if(state.broken.length>0){
-      const header = ['№','Бите посилання (404)','Код','Анкор текст','Знайдено на сторінці(ах)','К-сть джерел'];
+      const header = ['№',t('sheet_broken_url'),t('sheet_code'),t('sheet_anchor'),t('sheet_sources'),t('sheet_count')];
       const rows = [header];
       state.broken.forEach((b,i)=>{
         rows.push([
@@ -332,33 +363,33 @@ function exportExcel(){
       state.broken.forEach((b)=>{
         ws['!rows'].push({hpt: rowHpt([[b.url, 60], [b.text || '', 32], [[...b.sources].join('\n'), 60]])});
       });
-      XLSX.utils.book_append_sheet(wb, ws, '404 Links');
+      XLSX.utils.book_append_sheet(wb, ws, t('sheet_links'));
     } else {
       // placeholder sheet
-      const ws = XLSX.utils.aoa_to_sheet([['Битих посилань (404) не знайдено — чудово!'], ['Сайт', els.url.value], ['Дата', dateStr]]);
+      const ws = XLSX.utils.aoa_to_sheet([[t('sheet_none')], [t('sheet_site'), els.url.value], [t('sheet_date'), dateStr]]);
       ws['!cols'] = [{wch:40},{wch:60}];
-      XLSX.utils.book_append_sheet(wb, ws, '404 Links');
+      XLSX.utils.book_append_sheet(wb, ws, t('sheet_links'));
     }
 
     // Sheet 2: Summary
     const summary = [
-      ['MP Find 404 Links — звіт'],
-      ['Сайт', els.url.value],
-      ['Хост', siteHost],
-      ['Sitemap', state.sitemapUrl || ''],
-      ['Дата', dateStr],
-      ['Сторінок у sitemap', state.pages.length],
-      ['Перевірено сторінок (унікально)', state.scannedPages.length],
-      ['Не завантажено сторінок', state.failedPages.length],
-      ['Унікальних посилань зібрано', state.linksMap.size],
-      ['Перевірено посилань (checkedMap)', state.checkedMap.size],
-      ['Битих посилань (404)', state.broken.length],
-      ['Кеш використано', state._cacheUsed ? 'так' : 'ні'],
-      ['Затримка', els.delay.value + ' мс'],
-      ['Режим', els.skipExternal.checked ? 'Тільки внутрішні' : 'Всі посилання'],
+      [t('sheet_report')],
+      [t('sheet_site'), els.url.value],
+      [t('sheet_host'), siteHost],
+      [t('sheet_sitemap'), state.sitemapUrl || ''],
+      [t('sheet_date'), dateStr],
+      [t('sheet_pages'), state.pages.length],
+      [t('sheet_scanned'), state.scannedPages.length],
+      [t('sheet_failed_n'), state.failedPages.length],
+      [t('sheet_collected'), state.linksMap.size],
+      [t('sheet_checked'), state.checkedMap.size],
+      [t('sheet_broken_n'), state.broken.length],
+      [t('sheet_cache_used'), state._cacheUsed ? t('sheet_yes') : t('sheet_no')],
+      [t('sheet_delay'), els.delay.value + ' ' + t('sheet_ms')],
+      [t('sheet_mode'), els.skipExternal.checked ? t('sheet_mode_in') : t('sheet_mode_all')],
       [],
-      ['Примітка','Бите = строго HTTP 404. Інші 4xx/5xx показані лише в логах.'],
-      ['Кеш','Зберігається 7 днів у localStorage + /cache/site_*.json на сервері. При повторному запуску перевіряються лише нові сторінки з sitemap.']
+      [t('sheet_note'), t('sheet_note_v')],
+      [t('sheet_cache'), t('sheet_cache_v')]
     ];
     const ws2 = XLSX.utils.aoa_to_sheet(summary);
     ws2['!cols'] = [{wch: 32},{wch:60}];
@@ -384,20 +415,20 @@ function exportExcel(){
         }
       }
     }
-    XLSX.utils.book_append_sheet(wb, ws2, 'Зведення');
+    XLSX.utils.book_append_sheet(wb, ws2, t('sheet_summary'));
 
-    // Sheet 3: Не завантажені сторінки (з причиною)
+    // Sheet 3: Failed pages (з причиною)
     if(state.failedPages.length>0){
-      const hdr = ['№','URL сторінки (не завантажена)','Причина / помилка','HTTP код','Спроби','Остання спроба'];
+      const hdr = ['№',t('sheet_fail_url'),t('sheet_fail_reason'),t('sheet_fail_code'),t('sheet_fail_attempts'),t('sheet_fail_last')];
       const rows = [hdr];
       state.failedPages.forEach((f,i)=>{
         rows.push([
           i+1,
           f.url,
-          f.error || 'Не вдалося завантажити',
+          f.error || t('sheet_fail_default'),
           f.code || '',
           f.attempts || 3,
-          f.lastAt ? new Date(f.lastAt).toLocaleString('uk-UA') : dateStr
+          f.lastAt ? new Date(f.lastAt).toLocaleString(LOCALE) : dateStr
         ]);
       });
       const ws3 = XLSX.utils.aoa_to_sheet(rows);
@@ -438,12 +469,12 @@ function exportExcel(){
       state.failedPages.forEach((f)=>{
         ws3['!rows'].push({hpt: rowHpt([[f.url, 70], [f.error || '', 40]])});
       });
-      XLSX.utils.book_append_sheet(wb, ws3, 'Не завантажені');
+      XLSX.utils.book_append_sheet(wb, ws3, t('sheet_failed'));
     }
 
     const fname = `404-links-${siteHost}-${now.toISOString().slice(0,10)}.xlsx`;
     XLSX.writeFile(wb, fname, { cellStyles:true });
-    log(`Excel вивантажено: ${fname} (${state.broken.length} битих, ${state.failedPages.length} не завантажено)`, 'ok');
+    log(`${t('excel_done')} ${fname} (${state.broken.length} ${t('excel_broken')} ${state.failedPages.length} ${t('not_loaded_w')})`, 'ok');
     return;
   }
 
@@ -458,17 +489,17 @@ function exportExcel(){
   td.c{text-align:center;white-space:nowrap} td.code{color:#b91c1c;font-weight:bold;text-align:center}
   a{color:#0563c1} .note{background:#eff6ff;border:1px solid #dbeafe;padding:8px;font-size:10pt}
   </style></head><body>`;
-  html += `<h2>MP Find 404 Links — ${escHtml(els.url.value)} — ${escHtml(dateStr)}</h2>`;
-  html += `<p class="meta">Сторінок: ${state.pages.length} | Перевірено: ${state.scannedPages.length} | Не завантажено: ${state.failedPages.length} | Посилань: ${state.linksMap.size} | Битих 404: ${state.broken.length}</p>`;
-  html += `<h3>Биті посилання (404)</h3><table cellspacing="0" cellpadding="6"><colgroup><col style="width:40px"><col style="width:420px"><col style="width:60px"><col style="width:220px"><col style="width:420px"></colgroup><thead><tr><th>№</th><th>Бите посилання</th><th>Код</th><th>Анкор</th><th>Знайдено на</th></tr></thead><tbody>`;
-  if(!state.broken.length) html += `<tr><td colspan="5" style="text-align:center;color:#15803d">✅ Битих посилань (404) не знайдено</td></tr>`;
+  html += `<h2>${escHtml(t('sheet_report'))} — ${escHtml(els.url.value)} — ${escHtml(dateStr)}</h2>`;
+  html += `<p class="meta">${escHtml(t('fallback_meta_pages'))} ${state.pages.length} | ${escHtml(t('fallback_meta_checked'))} ${state.scannedPages.length} | ${escHtml(t('fallback_meta_failed'))} ${state.failedPages.length} | ${escHtml(t('fallback_meta_links'))} ${state.linksMap.size} | ${escHtml(t('fallback_meta_broken'))} ${state.broken.length}</p>`;
+  html += `<h3>${escHtml(t('fallback_broken'))}</h3><table cellspacing="0" cellpadding="6"><colgroup><col style="width:40px"><col style="width:420px"><col style="width:60px"><col style="width:220px"><col style="width:420px"></colgroup><thead><tr><th>№</th><th>${escHtml(t('sheet_broken_url'))}</th><th>${escHtml(t('sheet_code'))}</th><th>${escHtml(t('fallback_anchor'))}</th><th>${escHtml(t('fallback_found'))}</th></tr></thead><tbody>`;
+  if(!state.broken.length) html += `<tr><td colspan="5" style="text-align:center;color:#15803d">${escHtml(t('fallback_no'))}</td></tr>`;
   state.broken.forEach((b,i)=>{
     const src = [...b.sources].map(s=>`<a href="${escHtml(s)}">${escHtml(s)}</a>`).join('<br>');
     html += `<tr><td class="c">${i+1}</td><td><a href="${escHtml(b.url)}">${escHtml(b.url)}</a></td><td class="code">404</td><td>${escHtml(b.text||'')}</td><td>${src}</td></tr>`;
   });
   html += `</tbody></table>`;
   if(state.failedPages.length){
-    html += `<h3>Не завантажені сторінки</h3><table cellspacing="0" cellpadding="6"><colgroup><col style="width:40px"><col style="width:480px"><col style="width:280px"><col style="width:60px"><col style="width:60px"></colgroup><thead><tr><th>№</th><th>URL</th><th>Причина</th><th>Код</th><th>Спроби</th></tr></thead><tbody>`;
+    html += `<h3>${escHtml(t('fallback_failed'))}</h3><table cellspacing="0" cellpadding="6"><colgroup><col style="width:40px"><col style="width:480px"><col style="width:280px"><col style="width:60px"><col style="width:60px"></colgroup><thead><tr><th>№</th><th>URL</th><th>${escHtml(t('fallback_reason'))}</th><th>${escHtml(t('fallback_code'))}</th><th>${escHtml(t('fallback_attempts'))}</th></tr></thead><tbody>`;
     state.failedPages.forEach((f,i)=>{
       html += `<tr><td class="c">${i+1}</td><td><a href="${escHtml(f.url)}">${escHtml(f.url)}</a></td><td>${escHtml(f.error||'')}</td><td class="c">${escHtml(f.code||'')}</td><td class="c">${escHtml(f.attempts)}</td></tr>`;
     });
@@ -481,7 +512,7 @@ function exportExcel(){
   a.download = `404-links-${siteHost}-${new Date().toISOString().slice(0,10)}.xls`;
   a.click();
   URL.revokeObjectURL(a.href);
-  log('Excel (fallback .xls) вивантажено', 'ok');
+  log(t('excel_fallback'), 'ok');
 }
 
 async function runScan(siteUrl){
@@ -499,9 +530,10 @@ async function runScan(siteUrl){
   state.host = getHostFromUrl(siteUrl);
   state._cacheUsed = false;
   state.abortController = new AbortController();
+  rememberLastUrl(siteUrl);
 
   els.btn.disabled = true;
-  els.btnText.textContent = 'Скануємо...';
+  els.btnText.textContent = t('scanning');
   els.btnStop.style.display = 'inline-flex';
   els.progressWrap.classList.add('active');
   els.results.classList.remove('active');
@@ -520,19 +552,19 @@ async function runScan(siteUrl){
   let siteHost = state.host;
 
   try{
-    setStep('Шукаємо sitemap.xml...');
-    log('Пошук sitemap для ' + siteUrl);
+    setStep(t('looking_sitemap'));
+    log(t('log_search') + ' ' + siteUrl);
     const rawLimit = els.pageLimit.value;
     const limit = rawLimit === '0' ? 0 : (parseInt(rawLimit,10) || 500);
     const sitemapData = await api('parse_sitemap', {url: siteUrl, limit}, state.abortController.signal);
-    if(state.stopped) throw new Error('Зупинено користувачем');
+    if(state.stopped) throw new Error(t('err_stopped'));
     if(!sitemapData.success) throw new Error(sitemapData.error);
     state.pages = sitemapData.pages || [];
     state.sitemapUrl = sitemapData.sitemap_url;
-    log(`Знайдено sitemap: ${sitemapData.sitemap_url}`, 'ok');
-    log(`Знайдено сторінок: ${sitemapData.total}${sitemapData.limited ? ' (обмежено до '+sitemapData.limit+')' : ''}`, 'ok');
-    els.sitemapInfo.innerHTML = `<div class="alert alert-ok">✔ Sitemap: <a href="${sitemapData.sitemap_url}" target="_blank">${sitemapData.sitemap_url}</a> — сторінок ${state.pages.length}${sitemapData.limited ? ' / '+sitemapData.total : ''}</div>`;
-    if(state.pages.length===0) throw new Error('Sitemap порожній — немає сторінок для перевірки');
+    log(`${t('log_found')} ${sitemapData.sitemap_url}`, 'ok');
+    log(`${t('log_pages')} ${sitemapData.total}${sitemapData.limited ? ' (' + t('log_limited') + ' ' + sitemapData.limit + ')' : ''}`, 'ok');
+    els.sitemapInfo.innerHTML = `<div class="alert alert-ok">✔ Sitemap: <a href="${sitemapData.sitemap_url}" target="_blank">${sitemapData.sitemap_url}</a> — ${t('alert_sitemap_pages')} ${state.pages.length}${sitemapData.limited ? ' / '+sitemapData.total : ''}</div>`;
+    if(state.pages.length===0) throw new Error(t('err_empty_sitemap'));
     updateStats();
 
     // ===== CACHE: try to load previous run =====
@@ -544,7 +576,6 @@ async function runScan(siteUrl){
       const prevScanned = new Set(cached.scannedPages || []);
       const prevFailedPermanent = new Set((cached.failedPages||[]).filter(f=>f.attempts>=3).map(f=>f.url));
       const newPages = state.pages.filter(p => !prevScanned.has(p) && !prevFailedPermanent.has(p));
-      const cachedPagesCount = (cached.pages||[]).length;
       // if cache has data and newPages < total, use it
       if((cached.linksMap && cached.linksMap.length>0) || (cached.scannedPages && cached.scannedPages.length>0)){
         if(newPages.length < state.pages.length){
@@ -568,22 +599,22 @@ async function runScan(siteUrl){
           state.failedPages = [...(cached.failedPages||[])];
           // queue is only new pages
           queue = newPages.map(u=>({url:u, attempts:0}));
-          log(`📦 Кеш: відновлено ${state.scannedPages.length} сторінок, ${state.linksMap.size} посилань, ${state.broken.length} битих. Нових сторінок: ${newPages.length}`, 'ok');
+          log(`📦 ${t('cache_restored')} ${state.scannedPages.length} ${t('cache_pages_w')} ${state.linksMap.size} ${t('cache_links_w')} ${state.broken.length} ${t('cache_broken_w')} ${newPages.length}`, 'ok');
           renderCacheInfo(siteHost, cached, newPages.length);
           if(newPages.length===0){
-            log('Всі сторінки вже перевірені — сканування сторінок пропущено, перевіряємо лише нові посилання (якщо є)', 'ok');
+            log(t('cache_all_done'), 'ok');
           }
           updateStats();
         } else if(newPages.length===state.pages.length){
-          log('Кеш знайдено, але всі сторінки нові або кеш іншого режиму — повна перевірка', 'info');
+          log(t('cache_full'), 'info');
           queue = state.pages.map(u=>({url:u, attempts:0}));
         }
       } else {
         queue = state.pages.map(u=>({url:u, attempts:0}));
       }
     } else {
-      if(cached && cached._stale) log('Кеш застарілий (>7 днів) — ігноруємо', 'warn');
-      else if(cached) log('Кеш для іншого sitemap/режиму — повна перевірка', 'info');
+      if(cached && cached._stale) log(t('cache_stale'), 'warn');
+      else if(cached) log(t('cache_other'), 'info');
       queue = state.pages.map(u=>({url:u, attempts:0}));
     }
     if(!useCache && queue.length===0) queue = state.pages.map(u=>({url:u, attempts:0}));
@@ -599,20 +630,19 @@ async function runScan(siteUrl){
 
     async function processQueue(initialLabel){
       while(queue.length>0){
-        if(state.stopped) throw new Error('Зупинено користувачем');
-        if(!state.running) throw new Error('Зупинено користувачем');
+        if(state.stopped) throw new Error(t('err_stopped'));
+        if(!state.running) throw new Error(t('err_stopped'));
         const item = queue.shift();
         const idx = state.scannedPages.length + 1;
-        const totalHint = useCache ? `${state.scannedPages.length}/${totalPages} + ${totalToScan} нових` : `${idx}/${totalPages}`;
-        setStep(`${initialLabel}: ${idx} / ${totalPages} ${useCache?`(нових: ${scannedNew}/${totalToScan})`:''}`);
-        log(`Скануємо сторінку ${idx}/${totalPages}: ${item.url}${item.attempts?` (спроба ${item.attempts+1})`:''}${useCache?' [кеш-режим]':''}`);
+        setStep(`${initialLabel}: ${idx} / ${totalPages} ${useCache?`(${t('new_w')}: ${scannedNew}/${totalToScan})`:''}`);
+        log(`${t('scan_page')} ${idx}/${totalPages}: ${item.url}${item.attempts?` (${t('attempt')} ${item.attempts+1})`:''}${useCache?' ['+t('cache_mode')+']':''}`);
         try{
           const data = await api('scan_page', {page_url: item.url}, state.abortController.signal);
-          if(state.stopped) throw new Error('Зупинено користувачем');
+          if(state.stopped) throw new Error(t('err_stopped'));
           if(data.success){
             const links = data.links || [];
             const skipped = data.skipped_share || 0;
-            log(`→ знайдено посилань: ${links.length}${skipped?` (пропущено шарингів: ${skipped})`:''}`, 'info');
+            log(`→ ${t('links_found')} ${links.length}${skipped?` (${t('share_skipped')} ${skipped})`:''}`, 'info');
             for(const l of links){
               if(skipExternal){
                 try{
@@ -631,9 +661,9 @@ async function runScan(siteUrl){
             scannedNew++;
             saveCache(siteHost);
           } else {
-            log(`⚠ ${item.url}: ${data.error} — додано в чергу повтору`, 'warn');
+            log(`⚠ ${item.url}: ${data.error} — ${t('queued_retry')}`, 'warn');
             item.attempts++;
-            item.error = data.error || 'Не вдалося завантажити';
+            item.error = data.error || t('fail_excel');
             item.code = data.code || '';
             item.lastAt = Date.now();
             if(item.attempts < 3){
@@ -643,13 +673,13 @@ async function runScan(siteUrl){
               state.scannedPages.push(item.url); // mark as processed to avoid infinite loop
               state.scannedPagesSet.add(item.url);
               scannedNew++;
-              log(`✖ Пропускаємо після ${item.attempts} спроб: ${item.url} — ${item.error}`, 'error');
+              log(`✖ ${t('skip_after')} ${item.attempts} ${t('attempts')} ${item.url} — ${item.error}`, 'error');
               saveCache(siteHost);
             }
           }
         }catch(e){
-          if(e.name === 'AbortError' || state.stopped) throw new Error('Зупинено користувачем');
-          log(`✖ Помилка сторінки ${item.url}: ${e.message} — додано в чергу повтору`, 'error');
+          if(e.name === 'AbortError' || state.stopped) throw new Error(t('err_stopped'));
+          log(`✖ ${t('page_err')} ${item.url}: ${e.message} — ${t('queued_retry')}`, 'error');
           item.attempts++;
           item.error = e.message;
           item.code = '';
@@ -680,41 +710,41 @@ async function runScan(siteUrl){
       }
     }
 
-    await processQueue(useCache ? 'Скануємо нові сторінки' : 'Збираємо посилання');
+    await processQueue(useCache ? t('phase_new') : t('phase_collect'));
 
     // Retry loop
     retryRound = 1;
     while(state.retryQueue.length>0 && retryRound<=2){
-      if(state.stopped) throw new Error('Зупинено користувачем');
+      if(state.stopped) throw new Error(t('err_stopped'));
       const toRetry = [...state.retryQueue];
       state.retryQueue = [];
       queue = toRetry;
       const retryCount = toRetry.length;
-      log(`— Повторна перевірка ${retryCount} сторінок, що не вдалося (раунд ${retryRound}) —`, 'warn');
-      setStep(`Повторна перевірка: ${retryCount} сторінок (раунд ${retryRound})`);
+      log(`— ${t('retry_round')} ${retryCount} ${t('retry_pages')} ${retryRound}) —`, 'warn');
+      setStep(`${t('retry_round')}: ${retryCount} ${t('retry_of')} ${retryRound})`);
       await sleep(1200);
-      await processQueue('Повтор');
+      await processQueue(t('retry_label'));
       retryRound++;
     }
 
     if(state.failedPages.length>0){
-      log(`Не вдалося перевірити сторінок: ${state.failedPages.length} (після 3 спроб, пропущено)`, 'warn');
-      els.sitemapInfo.innerHTML += `<div class="alert alert-info">⚠ Не вдалося завантажити ${state.failedPages.length} сторінок після 3 спроб — пропущено. Див. аркуш «Не завантажені» в Excel.</div>`;
+      log(`${t('fail_count')} ${state.failedPages.length} ${t('fail_after')}`, 'warn');
+      els.sitemapInfo.innerHTML += `<div class="alert alert-info">⚠ ${t('fail_excel')} ${state.failedPages.length} ${t('fail_excel_hint')}</div>`;
     }
     setPct(100, els.barPages, els.pctPages);
     saveCache(siteHost);
 
-    log(`Зібрано унікальних посилань: ${state.linksMap.size} (відновлено з кешу + нових)`, 'ok');
+    log(`${t('collected')} ${state.linksMap.size} ${t('collected_cache')}`, 'ok');
     if(state.linksMap.size===0){
-      setStep(state.stopped ? 'Зупинено' : 'Готово — посилань не знайдено');
+      setStep(state.stopped ? t('stopped_label') : t('done_no_links'));
       setPct(100, els.barLinks, els.pctLinks);
       renderResults();
-      if(!state.stopped) els.sitemapInfo.innerHTML += `<div class="alert alert-info">На сторінках не знайдено посилань для перевірки.</div>`;
+      if(!state.stopped) els.sitemapInfo.innerHTML += `<div class="alert alert-info">${t('no_links_info')}</div>`;
       saveCache(siteHost);
       return;
     }
 
-    if(state.stopped) throw new Error('Зупинено користувачем');
+    if(state.stopped) throw new Error(t('err_stopped'));
 
     // Phase 2: check links for 404 with cache
     const allLinksArr = [...state.linksMap.values()];
@@ -722,7 +752,7 @@ async function runScan(siteUrl){
     const toCheck = allLinksArr.filter(l => !state.checkedMap.has(l.url));
     const alreadyChecked = allLinksArr.length - toCheck.length;
     if(alreadyChecked>0){
-      log(`Кеш посилань: ${alreadyChecked} вже перевірено, перевіряємо лише ${toCheck.length} нових`, 'ok');
+      log(`${t('links_cache')} ${alreadyChecked} ${t('already')} ${toCheck.length} ${t('new_w')}`, 'ok');
       // restore broken count from cache? already done
       // For already checked, we already have broken array, but need to ensure broken reflects checkedMap
       // Rebuild broken from checkedMap where is_broken true? But we already restored broken, so keep
@@ -730,22 +760,22 @@ async function runScan(siteUrl){
     let checkedInThisRun = 0;
     let brokenCountInRun = 0;
     // we keep state.broken already, but will append new broken found
-    setStep(`Перевіряємо посилання (0/${toCheck.length})... ${alreadyChecked ? `+ ${alreadyChecked} з кешу`:''}`);
+    setStep(`${t('checking_links')} (0/${toCheck.length})... ${alreadyChecked ? `+ ${alreadyChecked} ${t('from_cache')}` : ''}`);
     setPct(alreadyChecked>0 ? (alreadyChecked/allLinksArr.length)*100 : 0, els.barLinks, els.pctLinks);
     els.statChecked.textContent = String(state.checkedMap.size);
     // If no new links to check, just finish
     if(toCheck.length>0){
       for(let i=0;i<toCheck.length;i++){
-        if(state.stopped) throw new Error('Зупинено користувачем');
-        if(!state.running) throw new Error('Зупинено користувачем');
+        if(state.stopped) throw new Error(t('err_stopped'));
+        if(!state.running) throw new Error(t('err_stopped'));
         const link = toCheck[i];
-        setStep(`Перевірка: ${i+1} / ${toCheck.length} (всього ${allLinksArr.length})`);
-        log(`Перевіряємо ${link.url}`);
+        setStep(`${t('checking')} ${i+1} / ${toCheck.length} (${t('total')} ${allLinksArr.length})`);
+        log(`${t('checking_url')} ${link.url}`);
         try{
           const res = await api('check_link', {link_url: link.url}, state.abortController.signal);
-          if(state.stopped) throw new Error('Зупинено користувачем');
+          if(state.stopped) throw new Error(t('err_stopped'));
           if(res.skipped){
-            log(`⊘ Пропущено шаринг (не перевіряємо): ${link.url}`, 'info');
+            log(`${t('share_skip_log')} ${link.url}`, 'info');
             state.checkedMap.set(link.url, {code:0, is_broken:false, is_error:false, skipped:true, effective_url:res.effective_url});
             if((i+1)%5===0) saveCache(siteHost);
           } else {
@@ -753,16 +783,16 @@ async function runScan(siteUrl){
             if(res.is_broken){
               brokenCountInRun++;
               state.broken.push({url: link.url, code: res.code, text: link.text, sources: link.sources});
-              log(`→ 404 BROKEN: ${link.url} (на сторінці: ${[...link.sources].join(', ')})`, 'error');
+              log(`→ 404 ${t('broken_log')} ${link.url} (${t('on_page')} ${[...link.sources].join(', ')})`, 'error');
             } else if(res.is_error){
-              log(`→ ${res.code} (не 404): ${link.url}`, 'info');
+              log(`→ ${res.code} ${t('not404')} ${link.url}`, 'info');
             }
             // periodic save
             if((i+1)%5===0) saveCache(siteHost);
           }
         }catch(e){
-          if(e.name === 'AbortError' || state.stopped) throw new Error('Зупинено користувачем');
-          log(`✖ Помилка перевірки ${link.url}: ${e.message}`, 'error');
+          if(e.name === 'AbortError' || state.stopped) throw new Error(t('err_stopped'));
+          log(`✖ ${t('check_err')} ${link.url}: ${e.message}`, 'error');
           state.checkedMap.set(link.url, {code:0, is_broken:false, is_error:true, error:e.message});
         }
         checkedInThisRun++;
@@ -778,37 +808,37 @@ async function runScan(siteUrl){
     setPct(100, els.barLinks, els.pctLinks);
     const totalBroken = state.broken.length;
     const totalFailed = state.failedPages.length;
-    setStep(`Готово — перевірено ${state.checkedMap.size}/${allLinksArr.length} посилань, битих: ${totalBroken}${totalFailed?`, не завантажено: ${totalFailed}`:''}`);
-    log(`Завершено. Битих посилань (404): ${totalBroken}${useCache?` (з кешу + нових ${brokenCountInRun})`:''}`, totalBroken?'error':'ok');
-    if(totalFailed>0) log(`Не завантажено сторінок: ${totalFailed} — див. Excel аркуш «Не завантажені»`, 'warn');
+    setStep(`${t('done_checked')} ${state.checkedMap.size}/${allLinksArr.length} ${t('links_w')} ${totalBroken}${totalFailed?`, ${t('not_loaded_w')} ${totalFailed}`:''}`);
+    log(`${t('finished')} ${totalBroken}${useCache?` (${t('from_cache_new')} ${brokenCountInRun})`:''}`, totalBroken?'error':'ok');
+    if(totalFailed>0) log(`${t('fail_see')} ${totalFailed} — ${t('fail_see_excel')}`, 'warn');
     renderResults();
     if(totalBroken===0 && totalFailed===0){
-      els.sitemapInfo.innerHTML += `<div class="alert alert-ok">Чудово! Битих посилань (404) не знайдено. Перевірено ${state.checkedMap.size} посилань на ${state.scannedPages.length} сторінках.</div>`;
+      els.sitemapInfo.innerHTML += `<div class="alert alert-ok">${t('great')} ${state.checkedMap.size} ${t('links_on')} ${state.scannedPages.length} ${t('pages_w')}</div>`;
     } else if(totalBroken>0){
-      els.sitemapInfo.innerHTML += `<div class="alert alert-error">Знайдено битих посилань: ${totalBroken}. ${totalFailed?`Не завантажено: ${totalFailed}. `:''}Дивіться таблицю та експортуйте Excel (3 аркуші).</div>`;
+      els.sitemapInfo.innerHTML += `<div class="alert alert-error">${t('found_broken')} ${totalBroken}. ${totalFailed?`${t('fail_see')} ${totalFailed}. `:''}${t('see_table')}</div>`;
     } else if(totalFailed>0){
-      els.sitemapInfo.innerHTML += `<div class="alert alert-info">Битих не знайдено, але ${totalFailed} сторінок не вдалося завантажити — перевірте Excel «Не завантажені».</div>`;
+      els.sitemapInfo.innerHTML += `<div class="alert alert-info">${t('no_broken_but_fail')} ${totalFailed} ${t('pages_fail')}</div>`;
     }
 
   }catch(e){
-    const isStop = e.message === 'Зупинено користувачем' || state.stopped;
+    const isStop = e.message === t('err_stopped') || state.stopped;
     if(isStop){
-      log(`Перевірку зупинено користувачем — прогрес збережено в кеш`, 'warn');
+      log(t('stopped_saved'), 'warn');
       saveCache(state.host);
-      els.sitemapInfo.innerHTML += `<div class="alert alert-info">⏹ Перевірку зупинено. Зібрано ${state.linksMap.size} посилань, битих: ${state.broken.length}, не завантажено: ${state.failedPages.length}. При наступному запуску цього ж сайту буде перевірено лише нові сторінки. Можна експортувати часткові результати.</div>`;
-      setStep('Зупинено (кеш збережено)');
+      els.sitemapInfo.innerHTML += `<div class="alert alert-info">${t('stopped_info')} ${state.linksMap.size} ${t('stopped_links')} ${state.broken.length}, ${t('fail_see')} ${state.failedPages.length}. ${t('stopped_next')}</div>`;
+      setStep(t('stopped_label'));
       renderResults();
       if(state.broken.length>0 || state.failedPages.length>0) els.results.classList.add('active');
     } else {
-      log(`Помилка: ${e.message}`, 'error');
+      log(`${t('error_w')} ${e.message}`, 'error');
       els.sitemapInfo.innerHTML += `<div class="alert alert-error">✖ ${e.message}</div>`;
-      setStep('Помилка');
+      setStep(t('error_w'));
       saveCache(state.host);
     }
   }finally{
     state.running = false;
     els.btn.disabled = false;
-    els.btnText.textContent = 'Перевірити';
+    els.btnText.textContent = t('check');
     els.btnStop.style.display = 'none';
     state.abortController = null;
     updateCacheButtons();
@@ -822,7 +852,7 @@ els.form.addEventListener('submit', (e)=>{
   const raw = els.url.value.trim();
   const url = normalizeUrl(raw);
   if(!url){
-    els.sitemapInfo.innerHTML = `<div class="alert alert-error">Введіть коректний URL, наприклад https://example.com</div>`;
+    els.sitemapInfo.innerHTML = `<div class="alert alert-error">${t('err_enter_url')}</div>`;
     return;
   }
   els.url.value = url;
@@ -835,14 +865,14 @@ els.btnStop.addEventListener('click', ()=>{
   state.running = false;
   if(state.abortController) state.abortController.abort();
   els.btnStop.disabled = true;
-  els.btnStop.textContent = 'Зупиняємо...';
-  log('— Натиснуто Зупинити. Завершуємо поточний запит і зберігаємо кеш...', 'warn');
-  setTimeout(()=>{ els.btnStop.disabled=false; els.btnStop.textContent='⏹ Зупинити перевірку'; }, 1500);
+  els.btnStop.textContent = t('stopping');
+  log(t('stop_pressed'), 'warn');
+  setTimeout(()=>{ els.btnStop.disabled=false; els.btnStop.textContent=t('stop'); }, 1500);
 });
 
 els.btnCsv.addEventListener('click', ()=>{
   if(state.broken.length===0){
-    log('Немає битих посилань для CSV', 'warn');
+    log(t('no_csv'), 'warn');
     return;
   }
   const csv = toCsv();
@@ -852,7 +882,7 @@ els.btnCsv.addEventListener('click', ()=>{
   a.download = 'broken-404-links.csv';
   a.click();
   URL.revokeObjectURL(a.href);
-  log('CSV вивантажено', 'ok');
+  log(t('csv_done'), 'ok');
 });
 
 els.btnExcel.addEventListener('click', exportExcel);
@@ -886,29 +916,29 @@ els.btnClearCache.addEventListener('click', ()=>{
   const raw = els.url.value.trim();
   const host = raw ? getHostFromUrl(normalizeUrl(raw)) : state.host;
   if(!host){
-    log('Вкажіть URL сайту для очищення кешу', 'warn');
+    log(t('need_url_cache'), 'warn');
     return;
   }
-  if(confirm(`Очистити кеш для ${host}? При наступному запуску перевірятимуться всі сторінки заново.`)){
+  if(confirm(`${t('confirm_site')} ${host}? ${t('confirm_site2')}`)){
     clearCacheForHost(host);
     try{ localStorage.removeItem(cacheKey(host)); }catch{}
-    log(`Кеш для ${host} очищено`, 'ok');
-    els.cacheInfo.innerHTML=`<div class="alert alert-info">Кеш для <b>${host}</b> очищено.</div>`;
+    log(`${t('cache_for')} ${host} ${t('cache_cleared')}`, 'ok');
+    els.cacheInfo.innerHTML=`<div class="alert alert-info">${t('cache_for')} <b>${host}</b> ${t('cache_cleared')}.</div>`;
     setTimeout(()=>{ els.cacheInfo.style.display='none'; updateCacheButtons(); }, 2500);
     updateCacheButtons();
   }
 });
 
 els.btnClearAllCache.addEventListener('click', ()=>{
-  if(!confirm('Очистити весь кеш для всіх сайтів? Всі збережені прогреси будуть видалені.')) return;
+  if(!confirm(t('confirm_all'))) return;
   const nLocal = clearAllCaches();
   api('clear_all_cache', {}).then(r=> {
-    log(`Весь кеш очищено: локально ${nLocal}, на сервері ${r.cleared||0}`, 'ok');
-    els.cacheInfo.innerHTML=`<div class="alert alert-ok">Весь кеш очищено.</div>`;
+    log(`${t('all_cleared')} ${nLocal}, ${t('on_server')} ${r.cleared||0}`, 'ok');
+    els.cacheInfo.innerHTML=`<div class="alert alert-ok">${t('all_done')}</div>`;
     setTimeout(()=> els.cacheInfo.style.display='none', 2000);
     updateCacheButtons();
   }).catch(()=> {
-    log(`Локальний кеш очищено (${nLocal})`, 'ok');
+    log(`${t('local_done')} (${nLocal})`, 'ok');
     updateCacheButtons();
   });
 });
@@ -924,15 +954,41 @@ if(els.pageLimit && els.kpiLimit){
   els.pageLimit.addEventListener('change', syncKpi);
   syncKpi();
 }
- // initial
+ // initial: підхоплюємо останній URL (міжмова навігація), потім показуємо кеш
+restoreLastUrl();
 updateCacheButtons();
+// Міжбраузерний кейс: локального кешу нема, але є серверний (скан з іншого браузера) —
+if (els.url.value.trim()) {
+  try {
+    const h0 = getHostFromUrl(normalizeUrl(els.url.value.trim()));
+    if (h0 && !loadCacheSync(h0)) {
+      loadCacheAsync(h0).then((data)=>{
+        if (!data) return;
+        const cur = els.url.value.trim();
+        if (cur && getHostFromUrl(normalizeUrl(cur)) === h0) {
+          renderCacheInfo(h0, data);
+          els.btnClearCache.style.display = 'inline-flex';
+          els.btnClearAllCache.style.display = 'inline-flex';
+        }
+      }).catch(()=>{});
+    }
+  } catch {}
+}
+
+// Перехід на іншу мову / закриття вкладки посеред скану: зберігаємо прогрес
+// синхронно в localStorage (кеш спільний для UK/EN, ключ за host).
+window.addEventListener('beforeunload', ()=>{
+  if(state.running && state.host){
+    try{ saveCache(state.host); }catch{}
+  }
+});
 
 // Demo preset
 document.addEventListener('click', (e)=>{
-  const t = e.target.closest('[data-demo]');
-  if(t){
+  const tgt = e.target.closest('[data-demo]');
+  if(tgt){
     e.preventDefault();
-    els.url.value = t.getAttribute('data-demo');
+    els.url.value = tgt.getAttribute('data-demo');
     updateCacheButtons();
     els.url.focus();
   }
