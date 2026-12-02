@@ -97,6 +97,7 @@ function saveCache(host){
       host,
       siteUrl: els.url.value.trim(),
       sitemapUrl: state.sitemapUrl || '',
+      mode: state.mode || 'sitemap',
       pages: state.pages || [],
       scannedPages: state.scannedPages || [],
       linksMap: [...state.linksMap.values()].map(v=>({url:v.url, text:v.text, sources:[...v.sources]})),
@@ -222,8 +223,44 @@ async function api(action, payload, signal){
     signal
   });
   const data = await res.json();
-  if(!res.ok && !data.success) throw new Error(data.error || t('request_error'));
+  if(!res.ok && !data.success){
+    const err = new Error(data.error || t('request_error'));
+    err.code = data.code || '';
+    throw err;
+  }
   return data;
+}
+
+// ===== Crawler helpers (fallback коли sitemap.xml відсутній) =====
+// Sitemap лишається основним джерелом; ці хелпери лише для BFS-обходу за внутрішніми <a href>.
+const CRAWL_MAX_DEPTH = 10;
+const CRAWL_FILE_RE = /\.(pdf|jpe?g|png|gif|webp|svg|ico|css|js|json|xml|zip|rar|7z|mp3|mp4|avi|mov|wmv|doc|docx|xls|xlsx|ppt|pptx|txt|csv|rss|gz|ttf|woff2?|eot)(\?|#|$)/i;
+const CRAWL_TRACK_RE = /^(utm_|fbclid$|gclid$|yclid$|_openstat$|igshid$|mc_cid$|mc_eid$)/i;
+function normalizePageKey(url){
+  try{
+    const u = new URL(url);
+    u.hash = '';
+    u.host = u.host.toLowerCase();
+    // прибираємо трекінг-параметри, решту лишаємо (пагінація ?page=2 важлива)
+    [...u.searchParams.keys()].forEach(k=>{ if(CRAWL_TRACK_RE.test(k)) u.searchParams.delete(k); });
+    u.searchParams.sort();
+    let path = u.pathname || '/';
+    if(path.length > 1) path = path.replace(/\/+$/, '');
+    u.pathname = path;
+    let s = u.toString();
+    // уніфікуємо корінь без слеша
+    s = s.replace(/\/$/, '');
+    return s.toLowerCase();
+  }catch{ return String(url||'').toLowerCase().replace(/#.*$/, '').replace(/\/+$/, ''); }
+}
+function isCrawlablePageUrl(url, siteHost){
+  try{
+    const u = new URL(url);
+    if(u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if(u.host.toLowerCase() !== siteHost.toLowerCase()) return false;
+    if(CRAWL_FILE_RE.test(u.pathname || '')) return false;
+    return true;
+  }catch{ return false; }
 }
 
 function normalizeUrl(v){
@@ -375,11 +412,12 @@ function exportExcel(){
     }
 
     // Sheet 2: Summary
+    const sitemapCell = (state.mode === 'crawl') ? t('sheet_sitemap_crawl') : (state.sitemapUrl || '');
     const summary = [
       [t('sheet_report')],
       [t('sheet_site'), els.url.value],
       [t('sheet_host'), siteHost],
-      [t('sheet_sitemap'), state.sitemapUrl || ''],
+      [t('sheet_sitemap'), sitemapCell],
       [t('sheet_date'), dateStr],
       [t('sheet_pages'), state.pages.length],
       [t('sheet_scanned'), state.scannedPages.length],
@@ -531,6 +569,8 @@ async function runScan(siteUrl){
   state.retryQueue = [];
   state.sitemapUrl = '';
   state.host = getHostFromUrl(siteUrl);
+  state.mode = 'sitemap';
+  state._enqueueCrawl = null;
   state._cacheUsed = false;
   state.abortController = new AbortController();
   rememberLastUrl(siteUrl);
@@ -553,28 +593,51 @@ async function runScan(siteUrl){
   const delay = parseInt(els.delay.value,10) || 350;
   const skipExternal = els.skipExternal.checked;
   let siteHost = state.host;
+  const rawLimit = els.pageLimit.value;
+  const limit = rawLimit === '0' ? 0 : (parseInt(rawLimit,10) || 500);
+  // Для краулера безліміт небезпечний (черга може рости без кінця) — кепаємо як на сервері.
+  const crawlCap = limit === 0 ? 20000 : limit;
+
+  // Нормалізована множина ключів сторінок — захист від дублів /about vs /about/ vs ?utm_.
+  let pageKeySet = new Set();
+  // Прапорець, щоб повідомлення про ліміт краулера показати один раз.
+  let crawlLimitLogged = false;
 
   try{
     setStep(t('looking_sitemap'));
     log(t('log_search') + ' ' + siteUrl);
-    const rawLimit = els.pageLimit.value;
-    const limit = rawLimit === '0' ? 0 : (parseInt(rawLimit,10) || 500);
-    const sitemapData = await api('parse_sitemap', {url: siteUrl, limit, hp: (els.hp && els.hp.value) || '', ts: els.formTs ? Number(els.formTs.value) || Date.now() : Date.now()}, state.abortController.signal);
+    let sitemapData = null;
+    try{
+      sitemapData = await api('parse_sitemap', {url: siteUrl, limit, hp: (els.hp && els.hp.value) || '', ts: els.formTs ? Number(els.formTs.value) || Date.now() : Date.now()}, state.abortController.signal);
+    }catch(e){
+      // Sitemap лишається основним джерелом; краулер — лише fallback при його відсутності.
+      if(e.code === 'no_sitemap' || /sitemap/i.test(e.message || '')){
+        sitemapData = null;
+      } else {
+        throw e;
+      }
+    }
     if(state.stopped) throw new Error(t('err_stopped'));
-    if(!sitemapData.success) throw new Error(sitemapData.error);
-    state.pages = sitemapData.pages || [];
-    state.sitemapUrl = sitemapData.sitemap_url;
-    log(`${t('log_found')} ${sitemapData.sitemap_url}`, 'ok');
-    log(`${t('log_pages')} ${sitemapData.total}${sitemapData.limited ? ' (' + t('log_limited') + ' ' + sitemapData.limit + ')' : ''}`, 'ok');
-    els.sitemapInfo.innerHTML = `<div class="alert alert-ok">✔ Sitemap: <a href="${sitemapData.sitemap_url}" target="_blank">${sitemapData.sitemap_url}</a> — ${t('alert_sitemap_pages')} ${state.pages.length}${sitemapData.limited ? ' / '+sitemapData.total : ''}</div>`;
-    if(state.pages.length===0) throw new Error(t('err_empty_sitemap'));
-    updateStats();
 
     // ===== CACHE: try to load previous run =====
     let queue = [];
     let useCache = false;
     const cached = await loadCacheAsync(siteHost);
-    if(cached && !cached._stale && cached.sitemapUrl === state.sitemapUrl && cached.skipExternal === skipExternal){
+    const cachedMode = (cached && cached.mode) ? cached.mode : 'sitemap';
+
+    if(sitemapData && sitemapData.success){
+      // --- Режим 1 (основний): sitemap ---
+      state.mode = 'sitemap';
+      state.pages = sitemapData.pages || [];
+      state.sitemapUrl = sitemapData.sitemap_url;
+      pageKeySet = new Set(state.pages.map(normalizePageKey));
+      log(`${t('log_found')} ${sitemapData.sitemap_url}`, 'ok');
+      log(`${t('log_pages')} ${sitemapData.total}${sitemapData.limited ? ' (' + t('log_limited') + ' ' + sitemapData.limit + ')' : ''}`, 'ok');
+      els.sitemapInfo.innerHTML = `<div class="alert alert-ok">✔ Sitemap: <a href="${sitemapData.sitemap_url}" target="_blank">${sitemapData.sitemap_url}</a> — ${t('alert_sitemap_pages')} ${state.pages.length}${sitemapData.limited ? ' / '+sitemapData.total : ''}</div>`;
+      if(state.pages.length===0) throw new Error(t('err_empty_sitemap'));
+      updateStats();
+
+      if(cached && !cached._stale && cachedMode === 'sitemap' && cached.sitemapUrl === state.sitemapUrl && cached.skipExternal === skipExternal){
       // restore scannedPages set
       const prevScanned = new Set(cached.scannedPages || []);
       const prevFailedPermanent = new Set((cached.failedPages||[]).filter(f=>f.attempts>=3).map(f=>f.url));
@@ -618,12 +681,87 @@ async function runScan(siteUrl){
     } else {
       if(cached && cached._stale) log(t('cache_stale'), 'warn');
       else if(cached) log(t('cache_other'), 'info');
-      queue = state.pages.map(u=>({url:u, attempts:0}));
+      queue = state.pages.map(u=>({url:u, attempts:0, depth:0}));
     }
-    if(!useCache && queue.length===0) queue = state.pages.map(u=>({url:u, attempts:0}));
+    if(!useCache && queue.length===0) queue = state.pages.map(u=>({url:u, attempts:0, depth:0}));
+    } else {
+      // --- Режим 2 (fallback): краулер без sitemap ---
+      state.mode = 'crawl';
+      state.sitemapUrl = '';
+      log(t('crawl_fallback'), 'warn');
+      // Старт завжди з головної введеного URL (normalizeUrl вже дає https://host...).
+      let homeUrl = siteUrl;
+      try{
+        const u = new URL(siteUrl);
+        homeUrl = u.origin + '/';
+        // якщо ввели глибоку сторінку — стартуємо саме з неї, а не з кореня
+        if(u.pathname && u.pathname !== '/') homeUrl = siteUrl;
+      }catch{}
+      state.pages = [];
+      pageKeySet = new Set();
+      const enqueueCrawl = (url, depth)=>{
+        const k = normalizePageKey(url);
+        if(pageKeySet.has(k)) return false;
+        if(state.pages.length >= crawlCap){
+          if(!crawlLimitLogged){ log(t('crawl_limit') + ` (${crawlCap})`, 'warn'); crawlLimitLogged = true; }
+          return false;
+        }
+        pageKeySet.add(k);
+        state.pages.push(url);
+        queue.push({url, attempts:0, depth});
+        return true;
+      };
+      // спроба відновити кеш краулера того ж host + того ж режиму skipExternal
+      let resumed = false;
+      if(cached && !cached._stale && cachedMode === 'crawl' && cached.skipExternal === skipExternal && (cached.pages||[]).length){
+        useCache = true;
+        state._cacheUsed = true;
+        state.scannedPages = [...(cached.scannedPages||[])];
+        state.scannedPagesSet = new Set(state.scannedPages);
+        // відновлюємо відомі сторінки, щоб не втратити фронт обходу
+        for(const p of (cached.pages||[])){
+          const k = normalizePageKey(p);
+          if(!pageKeySet.has(k)){ pageKeySet.add(k); state.pages.push(p); }
+        }
+        for(const lm of (cached.linksMap||[])){
+          state.linksMap.set(lm.url, {url:lm.url, text:lm.text, sources:new Set(lm.sources)});
+        }
+        if(cached.checkedMap){
+          for(const [k,v] of Object.entries(cached.checkedMap)) state.checkedMap.set(k, v);
+        }
+        state.broken = (cached.broken||[]).map(b=>({url:b.url, code:b.code, text:b.text, sources:new Set(b.sources)}));
+        state.failedPages = [...(cached.failedPages||[])];
+        const prevScannedKeys = new Set(state.scannedPages.map(normalizePageKey));
+        const prevFailedPerm = new Set((state.failedPages||[]).filter(f=>f.attempts>=3).map(f=>normalizePageKey(f.url)));
+        const frontier = state.pages.filter(p=>{
+          const k = normalizePageKey(p);
+          return !prevScannedKeys.has(k) && !prevFailedPerm.has(k);
+        });
+        queue = frontier.map(u=>({url:u, attempts:0, depth:0}));
+        // фронт міг спорожніти (все вже скановано) — тоді продовжимо розширювати з останніх сканованих
+        if(queue.length===0){
+          log(t('cache_all_done'), 'ok');
+        }
+        resumed = true;
+        log(`📦 ${t('cache_restored')} ${state.scannedPages.length} ${t('cache_pages_w')} ${state.linksMap.size} ${t('cache_links_w')} ${state.broken.length} ${t('cache_broken_w')} ${queue.length}`, 'ok');
+        renderCacheInfo(siteHost, cached, queue.length);
+        updateStats();
+        // зберігаємо enqueue для подальшого розширення в processQueue
+        state._enqueueCrawl = enqueueCrawl;
+      }
+      if(!resumed){
+        log(`${t('crawl_start')}: ${homeUrl}`, 'info');
+        enqueueCrawl(homeUrl, 0);
+        state._enqueueCrawl = enqueueCrawl;
+        updateStats();
+      }
+      els.sitemapInfo.innerHTML = `<div class="alert alert-info">🔍 ${t('crawl_alert')} — ${t('crawl_start')}: <b>${homeUrl}</b>. ${t('crawl_discovered')} <b id="crawlCount">${state.pages.length}</b></div>`;
+    }
 
     // Phase 1: scan pages for links with retry queue
-    let totalPages = state.pages.length;
+    let totalPages = state.mode === 'crawl'
+      ? (limit === 0 ? 0 : limit) // 0 = невідомо наперед (показуємо факт)
+      : state.pages.length;
     let scannedNew = 0;
     let totalToScan = queue.length;
     // For progress, we use scannedPages.length + queue progress
@@ -631,14 +769,31 @@ async function runScan(siteUrl){
     state.failedPages = state.failedPages || [];
     // keep a map for saving: we already have scannedPages set
 
+    function refreshCrawlBanner(){
+      if(state.mode !== 'crawl') return;
+      const el = document.getElementById('crawlCount');
+      if(el) el.textContent = String(state.pages.length);
+    }
+
     async function processQueue(initialLabel){
       while(queue.length>0){
+        // Ліміт краулера: не даємо черзі рости без кінця.
+        if(state.mode === 'crawl' && limit !== 0 && (state.scannedPages.length + state.failedPages.length) >= limit){
+          if(!crawlLimitLogged){ log(t('crawl_limit') + ` (${limit})`, 'warn'); crawlLimitLogged = true; }
+          queue = [];
+          break;
+        }
         if(state.stopped) throw new Error(t('err_stopped'));
         if(!state.running) throw new Error(t('err_stopped'));
         const item = queue.shift();
-        const idx = state.scannedPages.length + 1;
-        setStep(`${initialLabel}: ${idx} / ${totalPages} ${useCache?`(${t('new_w')}: ${scannedNew}/${totalToScan})`:''}`);
-        log(`${t('scan_page')} ${idx}/${totalPages}: ${item.url}${item.attempts?` (${t('attempt')} ${item.attempts+1})`:''}${useCache?' ['+t('cache_mode')+']':''}`);
+        const depth = item.depth || 0;
+        const scannedSoFar = state.scannedPages.length;
+        const totalLabel = state.mode === 'crawl'
+          ? (limit !== 0 ? String(limit) : `${scannedSoFar + queue.length + 1}+`)
+          : String(totalPages);
+        const idx = scannedSoFar + 1;
+        setStep(`${initialLabel}: ${idx} / ${totalLabel} ${useCache?`(${t('new_w')}: ${scannedNew}/${totalToScan})`:''}`);
+        log(`${t('scan_page')} ${idx}/${totalLabel}: ${item.url}${item.attempts?` (${t('attempt')} ${item.attempts+1})`:''}${useCache?' ['+t('cache_mode')+']':''}`);
         try{
           const data = await api('scan_page', {page_url: item.url}, state.abortController.signal);
           if(state.stopped) throw new Error(t('err_stopped'));
@@ -658,9 +813,20 @@ async function runScan(siteUrl){
               } else {
                 state.linksMap.get(l.url).sources.add(item.url);
               }
+              // Crawler discovery: тільки внутрішні HTML-сторінки, BFS, з глибиною.
+              if(state.mode === 'crawl' && depth < CRAWL_MAX_DEPTH && state._enqueueCrawl){
+                if(isCrawlablePageUrl(l.url, siteHost)){
+                  if(state._enqueueCrawl(l.url, depth + 1)){
+                    totalToScan++;
+                    refreshCrawlBanner();
+                    updateStats();
+                  }
+                }
+              }
             }
             state.scannedPages.push(item.url);
             state.scannedPagesSet.add(item.url);
+            pageKeySet.add(normalizePageKey(item.url));
             scannedNew++;
             saveCache(siteHost);
           } else {
@@ -675,6 +841,7 @@ async function runScan(siteUrl){
               state.failedPages.push(item);
               state.scannedPages.push(item.url); // mark as processed to avoid infinite loop
               state.scannedPagesSet.add(item.url);
+              pageKeySet.add(normalizePageKey(item.url));
               scannedNew++;
               log(`✖ ${t('skip_after')} ${item.attempts} ${t('attempts')} ${item.url} — ${item.error}`, 'error');
               saveCache(siteHost);
@@ -693,18 +860,28 @@ async function runScan(siteUrl){
             state.failedPages.push(item);
             state.scannedPages.push(item.url);
             state.scannedPagesSet.add(item.url);
+            pageKeySet.add(normalizePageKey(item.url));
             scannedNew++;
             saveCache(siteHost);
           }
         }
         // progress
         let pct;
-        if(!useCache){
-          pct = (state.scannedPages.length/totalPages)*100;
+        if(state.mode === 'crawl'){
+          if(limit !== 0){
+            pct = (state.scannedPages.length/limit)*100;
+          } else {
+            const denom = state.scannedPages.length + queue.length + state.retryQueue.length;
+            pct = denom > 0 ? (state.scannedPages.length/denom)*100 : 100;
+            if(queue.length===0 && state.retryQueue.length>0) pct = Math.min(92, pct);
+          }
+          if(queue.length===0 && state.retryQueue.length===0) pct = 100;
+        } else if(!useCache){
+          pct = totalPages > 0 ? (state.scannedPages.length/totalPages)*100 : 100;
           if(state.retryQueue.length>0 && queue.length===0) pct = Math.min(92, pct);
         } else {
           // when using cache, progress = scannedPages.length / totalPages
-          pct = (state.scannedPages.length/totalPages)*100;
+          pct = totalPages > 0 ? (state.scannedPages.length/totalPages)*100 : 100;
         }
         setPct(pct, els.barPages, els.pctPages);
         updateStats();
@@ -733,6 +910,16 @@ async function runScan(siteUrl){
     if(state.failedPages.length>0){
       log(`${t('fail_count')} ${state.failedPages.length} ${t('fail_after')}`, 'warn');
       els.sitemapInfo.innerHTML += `<div class="alert alert-info">⚠ ${t('fail_excel')} ${state.failedPages.length} ${t('fail_excel_hint')}</div>`;
+    }
+    if(state.mode === 'crawl'){
+      totalPages = state.pages.length;
+      log(`${t('crawl_done')} ${state.pages.length}`, 'ok');
+      refreshCrawlBanner();
+      updateStats();
+      if(state.scannedPages.length===0 && state.linksMap.size===0){
+        const homeErr = (state.failedPages[0] && state.failedPages[0].error) || '';
+        throw new Error(t('crawl_home_fail') + (homeErr ? ': ' + homeErr : ''));
+      }
     }
     setPct(100, els.barPages, els.pctPages);
     saveCache(siteHost);

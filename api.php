@@ -252,14 +252,22 @@ function fetchUrl($url, $useHead = false, $timeout = 10) {
 
 function tryFetchSitemap($sitemapUrl) {
     $res = fetchUrl($sitemapUrl, false, 10);
-    if ($res['code'] === 200 && $res['body'] && (stripos($res['body'], '<url') !== false || stripos($res['body'], '<sitemap') !== false)) {
-        return $res['body'];
+    if ($res['code'] !== 200 || empty($res['body'])) return false;
+    $body = $res['body'];
+    // gzip (напр. /sitemap.xml.gz): магічні байти 1F 8B
+    if (strlen($body) > 2 && $body[0] === "\x1f" && $body[1] === "\x8b") {
+        $decoded = @gzdecode($body);
+        if ($decoded) $body = $decoded;
+        else return false;
+    }
+    if ((stripos($body, '<url') !== false || stripos($body, '<sitemap') !== false)) {
+        return $body;
     }
     // also try to detect gzip? but simple
-    if ($res['code'] === 200 && strlen($res['body']) > 100) {
+    if (strlen($body) > 100) {
         // check if xml
-        if (stripos($res['body'], '<?xml') !== false || stripos($res['body'], '<urlset') !== false || stripos($res['body'], '<sitemapindex') !== false) {
-            return $res['body'];
+        if (stripos($body, '<?xml') !== false || stripos($body, '<urlset') !== false || stripos($body, '<sitemapindex') !== false) {
+            return $body;
         }
     }
     return false;
@@ -510,11 +518,14 @@ if ($action === 'parse_sitemap') {
             foreach ($m[1] as $s) $candidates[] = trim($s);
         }
     }
-    // Standard locations
+    // Standard locations (sitemap лишається основним джерелом; краулер — лише fallback на клієнті)
     $candidates[] = $base . '/sitemap.xml';
+    $candidates[] = $base . '/sitemap.xml.gz';
     $candidates[] = $base . '/sitemap_index.xml';
     $candidates[] = $base . '/sitemap-index.xml';
     $candidates[] = $base . '/wp-sitemap.xml';
+    $candidates[] = $base . '/page-sitemap.xml';
+    $candidates[] = $base . '/post-sitemap.xml';
     $candidates[] = $base . '/sitemap1.xml';
 
     $candidates = array_unique($candidates);
@@ -532,6 +543,7 @@ if ($action === 'parse_sitemap') {
     if (!$foundXml) {
         jsonResponse([
             'success' => false,
+            'code' => 'no_sitemap',
             'error' => msg('no_sitemap') . implode(', ', $candidates)
         ], 404);
     }

@@ -119,7 +119,7 @@
 
 | action | in | out |
 |---|---|---|
-| `parse_sitemap` | `{url, limit?}` | `{success, sitemap_url, pages[], total, limited, limit}` — шукає в `robots.txt` + 5 кандидатів, `sitemap_index` до глибини 3, `limit` налаштовується (`500` за замовч., `0`=без ліміту, `clamp 20000` `api.php:379`) |
+| `parse_sitemap` | `{url, limit?}` | `{success, sitemap_url, pages[], total, limited, limit}` + при відсутності `{success:false, code:'no_sitemap'}` → клієнт вмикає краулер — шукає в `robots.txt` + 8 кандидатів (в т.ч. `sitemap.xml.gz` з gunzip, `page/post-sitemap.xml`), `sitemap_index` до глибини 3, `limit` налаштовується (`500` за замовч., `0`=без ліміту, `clamp 20000` `api.php:379`) |
 | `scan_page` | `{page_url}` | `{success, links:[{url,text,raw}], count, skipped_share, code, error}` — `DOMDocument`, `resolveUrl()` (відсікає `viber://` тощо), `isShareLink()` фільтр, дедуп |
 | `check_link` | `{link_url}` | `{code,is_broken,is_error,skipped,reason,effective_url}` — `HEAD` → `GET` fallback на `404/405/403/429/0/500/502/503` (верифікація `HEAD 404` через `GET` для `marketplace.visualstudio.com` та ін. — `api.php:463`), ранній `skipped` для шарингів |
 | `get_cache` | `{host}` | `{cached, data}` |
@@ -161,8 +161,8 @@
 
 ## 6. Подальший розвиток
 
-- Краулер без `sitemap.xml` (BFS по внутрішніх лінках).
 - Паралельні запити з семафором (зараз `1` потік).
 - Перевірка зображень/ресурсів, `410/5xx` окремо.
+- ~~Краулер без `sitemap.xml` (BFS по внутрішніх лінках)~~ — **реалізовано як fallback**: якщо `parse_sitemap` повертає `code: no_sitemap`, клієнт стартує з головної та обходить внутрішні `<a href>` (BFS, глибина ≤10, дедуп за нормалізованим ключем без `utm_/fbclid`, фільтр файлів, ліміт сторінок той самий, кеш з `mode: crawl`, Excel показує `(краулер: sitemap не знайдено)`).
 
 © 2025 MP Find 404 Links — PHP + HTML + CSS + JS, AJAX, sitemap.xml
