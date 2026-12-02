@@ -148,6 +148,10 @@ tr:last-child td{border-bottom:none}
 .exports{display:flex;gap:8px;flex-wrap:wrap}
 .footer{margin-top:40px;padding:22px 0;border-top:1px solid var(--border);color:var(--muted);font-size:13px}
 .footer-grid{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.faq details{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-top:10px}
+.faq summary{cursor:pointer;font-weight:700}
+.faq summary::marker{color:var(--primary)}
+.faq p{color:#475569;font-size:14px;line-height:1.7;margin:10px 0 0}
 .pulse{width:8px;height:8px;border-radius:999px;background:var(--success);box-shadow:0 0 0 6px rgba(16,185,129,.15);animation:pulse 1.6s infinite}
 @keyframes pulse{0%{box-shadow:0 0 0 6px rgba(16,185,129,.15)}50%{box-shadow:0 0 0 10px rgba(16,185,129,0)}100%{box-shadow:0 0 0 6px rgba(16,185,129,.15)}}
 .spinner{width:16px;height:16px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:999px;animation:spin .7s linear infinite;display:inline-block}

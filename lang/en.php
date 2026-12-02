@@ -3,8 +3,8 @@
 return [
   'code' => 'en',
   'locale' => 'en-GB',
-  'title' => 'MP Find 404 Links — find broken links via sitemap',
-  'desc' => 'MP Find 404 Links — free online broken link (404) checker via sitemap.xml. No reload, hosting-friendly.',
+  'title' => 'Free Broken Link Checker (404) — Find 404 & Dead Links',
+  'desc' => 'Free online broken link checker — scan your site via sitemap.xml and find all 404s and dead links in minutes. Gentle on hosting, no signup.',
   'logo_sub' => 'Broken link checker',
   'logo_alt' => 'Broken link checker | thePetrov.com',
   'nav_badge' => 'AJAX • no reload',
@@ -87,6 +87,14 @@ return [
   'delicate_t' => 'Gentle mode',
   'delicate_d' => 'No parallel threads. Your hosting will not be blocked.',
   'footer' => '© {year} MP Find 404 Links',
+  'faq_title' => 'Broken link check — FAQ',
+  'faq' => [
+    ['q' => 'How long does a broken link check take?', 'a' => 'It depends on the number of pages in sitemap.xml: 500 pages with the default 0.35 s delay take about 3 minutes to collect links, plus per-link checks. For large sites raise the page limit and rely on the cache — a rerun only covers new pages.'],
+    ['q' => 'Is it safe for my hosting?', 'a' => 'Yes. The service runs in a single thread with pauses between requests, uses a proper User-Agent and timeouts — your hosting will not block such a gentle audit.'],
+    ['q' => 'What counts as a broken link?', 'a' => 'Broken means strictly HTTP 404. Links with other statuses (e.g. temporary 5xx errors) are not listed in the table but appear in the scan log.'],
+    ['q' => 'Do I need to sign up?', 'a' => 'No. Paste your site URL, press “Check” and wait for the results — the report can be exported to Excel or CSV.'],
+    ['q' => 'What does “Internal links only” do?', 'a' => 'By default all found links are checked — yours and external. With the option enabled the service checks only links on your own domain, skipping third-party sites, socials and CDNs.'],
+  ],
   // Strings injected into JS as window.I18N
   'js' => [
     'request_error' => 'Request error',

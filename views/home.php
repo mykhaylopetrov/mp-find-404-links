@@ -249,7 +249,23 @@ if (!empty($_GET['site'])) {
       </aside>
     </div>
   </section>
+
+  <section class="faq" aria-label="<?= $e($t['faq_title']) ?>">
+    <h2 style="margin:26px 0 4px;font-size:22px;letter-spacing:-.02em"><?= $e($t['faq_title']) ?></h2>
+    <?php foreach ($t['faq'] as $item): ?>
+    <details>
+      <summary><?= $e($item['q']) ?></summary>
+      <p><?= $e($item['a']) ?></p>
+    </details>
+    <?php endforeach; ?>
+  </section>
 </main>
+
+<script type="application/ld+json">
+<?= json_encode(['@context' => 'https://schema.org', '@type' => 'FAQPage', 'mainEntity' => array_map(function($item){
+  return ['@type' => 'Question', 'name' => $item['q'], 'acceptedAnswer' => ['@type' => 'Answer', 'text' => $item['a']]];
+}, $t['faq'])], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) ?>
+</script>
 
 <footer class="footer">
   <div class="container">
