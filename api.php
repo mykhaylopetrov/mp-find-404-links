@@ -1,6 +1,15 @@
 <?php
 header('Content-Type: application/json; charset=utf-8');
-header('Access-Control-Allow-Origin: *');
+// Anti-spam: same-origin only (було '*' — дозволяв будь-якому сайту спамити API з браузера жертви).
+$origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+$hostHdr = $_SERVER['HTTP_HOST'] ?? '';
+if ($origin !== '') {
+    $o = @parse_url($origin);
+    if (!empty($o['host']) && strtolower($o['host']) === strtolower(preg_replace('/:\d+$/', '', (string)$hostHdr))) {
+        header('Access-Control-Allow-Origin: ' . $origin);
+        header('Vary: Origin');
+    }
+}
 header('Access-Control-Allow-Methods: POST, GET, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type');
 
@@ -56,6 +65,112 @@ function cacheClearAll() {
     return $n;
 }
 
+// ================= Anti-spam / anti-abuse =================
+// Мета: форма публічна без логіну, тому захист легкий, але багатошаровий:
+// 1) honeypot + time-trap (бот шле миттєво / заповнює приховане поле),
+// 2) rate-limit per IP (не дає спамити/DoS-ити сервер і використовувати його як SSRF-проксі),
+// 3) SSRF-guard (блок приватних мереж, localhost, метаданих хмари, нестандартних портів),
+// 4) ліміти розміру кешу (не дає забити диск через save_cache).
+
+function getClientIp() {
+    // За проксі беремо перший IP з X-Forwarded-For, але валідуємо як IP.
+    $xff = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '';
+    if ($xff !== '') {
+        $first = trim(explode(',', $xff)[0]);
+        if (filter_var($first, FILTER_VALIDATE_IP)) return $first;
+    }
+    $r = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+    return filter_var($r, FILTER_VALIDATE_IP) ? $r : '0.0.0.0';
+}
+
+function rateLimitCheck($action) {
+    // Ліміти: [за хвилину, за годину] на один IP.
+    // scan_page/check_link мають високі ліміти, бо легітимний скан 500 сторінок = сотні запитів за хвилини.
+    static $LIMITS = [
+        // parse — точка входу спамерів: строго. scan/check — високі, бо легітимний скан
+        // 500 сторінок × 200мс ≈ до ~250 запитів/хв, тому хвилинний ліміт з запасом.
+        'parse_sitemap'   => [5, 30],
+        'scan_page'       => [300, 5000],
+        'check_link'      => [300, 10000],
+        'get_cache'       => [60, 1000],
+        'save_cache'      => [300, 5000],
+        'clear_cache'     => [10, 30],
+        'clear_all_cache' => [3, 10],
+    ];
+    $lim = $LIMITS[$action] ?? [60, 1000];
+    $ip = getClientIp();
+    $file = CACHE_DIR . '/rl_' . md5($ip) . '.json';
+    $now = time();
+    $data = [];
+    if (is_file($file)) {
+        $raw = @file_get_contents($file);
+        $d = @json_decode($raw, true);
+        if (is_array($d)) $data = $d;
+    }
+    $hits = isset($data[$action]) && is_array($data[$action]) ? $data[$action] : [];
+    // лишаємо лише останню годину
+    $hits = array_values(array_filter($hits, function($t) use ($now) { return is_int($t) && ($now - $t) < 3600; }));
+    $lastMin = 0;
+    $lastHour = count($hits);
+    foreach ($hits as $t) { if (($now - $t) < 60) $lastMin++; }
+    if ($lastMin >= $lim[0] || $lastHour >= $lim[1]) {
+        $retry = 60;
+        // приблизний Retry-After: коли вийде найстаріший хіт хвилинного вікна
+        if ($lastMin >= $lim[0] && !empty($hits)) {
+            $oldestInMin = $now;
+            foreach ($hits as $t) { if (($now - $t) < 60 && $t < $oldestInMin) $oldestInMin = $t; }
+            $retry = max(5, 60 - ($now - $oldestInMin));
+        }
+        header('Retry-After: ' . $retry);
+        jsonResponse(['success' => false, 'error' => msg('rate_limited'), 'retry_after' => $retry], 429);
+    }
+    $hits[] = $now;
+    $data[$action] = $hits;
+    // не роздуваємо файл: максимум 6000 міток на дію
+    if (count($data[$action]) > 6000) $data[$action] = array_slice($data[$action], -6000);
+    @file_put_contents($file, json_encode($data), LOCK_EX);
+}
+
+function isBlockedUrl($url, &$reason = '') {
+    if (strlen($url) > 2048) { $reason = 'url too long'; return true; }
+    $p = @parse_url($url);
+    if (!$p || empty($p['host'])) { $reason = 'no host'; return true; }
+    $scheme = strtolower($p['scheme'] ?? '');
+    if ($scheme !== 'http' && $scheme !== 'https') { $reason = 'scheme not allowed'; return true; }
+    if (!empty($p['user']) || !empty($p['pass'])) { $reason = 'userinfo not allowed'; return true; }
+    if (!empty($p['port']) && (int)$p['port'] !== 80 && (int)$p['port'] !== 443) { $reason = 'port not allowed'; return true; }
+    $host = strtolower(trim($p['host'], '.'));
+    if ($host === '' || strlen($host) > 253) { $reason = 'bad host'; return true; }
+    // Локальні / службові імена — завжди блок.
+    $blockedNames = ['localhost', 'metadata.google.internal'];
+    if (in_array($host, $blockedNames, true)) { $reason = 'local host'; return true; }
+    if (preg_match('/\.(local|localhost|internal|lan|home|invalid|test)$/', $host)) { $reason = 'local tld'; return true; }
+    if ($host === '169.254.169.254') { $reason = 'cloud metadata'; return true; }
+    // Літеральний IP: забороняємо приватні/зарезервовані діапазони.
+    if (filter_var($host, FILTER_VALIDATE_IP)) {
+        if (!filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+            $reason = 'private/reserved ip';
+            return true;
+        }
+        return false;
+    }
+    // Символьне ім'я: резолвимо IPv4 і перевіряємо, куди воно веде (захист від DNS на 127.0.0.1 / 192.168.x).
+    // Якщо DNS не резолвиться — не блокуємо тут (fetch і так поверне помилку), щоб не давати false-positive.
+    $ip = @gethostbyname($host);
+    if ($ip !== $host && filter_var($ip, FILTER_VALIDATE_IP)) {
+        if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+            $reason = 'resolves to private ip';
+            return true;
+        }
+    }
+    return false;
+}
+
+function validCacheHost($h) {
+    // host для ключів кешу: літери/цифри/дефіс/крапка, до 253 символів, без пробілів.
+    return (bool)preg_match('/^(?=.{1,253}$)([a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9\-]{0,61}[a-z0-9])?$/i', (string)$h);
+}
+
 $input = json_decode(file_get_contents('php://input'), true);
 if (!$input) $input = $_POST;
 $action = $input['action'] ?? $_GET['action'] ?? '';
@@ -74,6 +189,12 @@ $MSG = [
     'not_html' => ['uk' => 'Не HTML сторінка (', 'en' => 'Not an HTML page ('],
     'need_link' => ['uk' => 'Не вказано URL посилання', 'en' => 'Link URL is required'],
     'unknown' => ['uk' => 'Невідома дія: ', 'en' => 'Unknown action: '],
+    'rate_limited' => ['uk' => 'Забагато запитів. Зачекайте трохи і спробуйте знову.', 'en' => 'Too many requests. Please wait a bit and try again.'],
+    'blocked_url' => ['uk' => 'Цей URL заборонено перевіряти (локальна/службова адреса).', 'en' => 'This URL is not allowed (local/internal address).'],
+    'spam_detected' => ['uk' => 'Виявлено спам. Запит відхилено.', 'en' => 'Spam detected. Request rejected.'],
+    'too_fast' => ['uk' => 'Форма надіслана занадто швидко. Спробуйте ще раз.', 'en' => 'Form submitted too fast. Please try again.'],
+    'too_large' => ['uk' => 'Дані кешу завеликі. Запит відхилено.', 'en' => 'Cache data is too large. Request rejected.'],
+    'bad_host' => ['uk' => 'Невірний host', 'en' => 'Invalid host'],
 ];
 function msg($key) {
     global $MSG, $lang;
@@ -307,29 +428,43 @@ function extractLinks($html, $baseUrl, &$skippedShare = 0) {
 
 // === CACHE ACTIONS ===
 if ($action === 'get_cache') {
+    rateLimitCheck('get_cache');
     $host = trim($input['host'] ?? $input['site_url'] ?? '');
     if (!$host) jsonResponse(['success'=>false,'error'=>msg('need_host')],400);
     // normalize host
     $p = parse_url(normalizeUrl($host));
     $h = $p['host'] ?? $host;
+    if (!validCacheHost($h)) jsonResponse(['success'=>false,'error'=>msg('bad_host')],400);
     $data = cacheGet($h);
     if (!$data) jsonResponse(['success'=>true,'cached'=>false,'host'=>$h]);
     jsonResponse(['success'=>true,'cached'=>true,'data'=>$data]);
 }
 if ($action === 'save_cache') {
+    rateLimitCheck('save_cache');
     $host = trim($input['host'] ?? '');
     $cacheData = $input['data'] ?? null;
     if (!$host || !$cacheData) jsonResponse(['success'=>false,'error'=>msg('need_host_data')],400);
     $p = parse_url(normalizeUrl($host));
     $h = $p['host'] ?? $host;
+    if (!validCacheHost($h)) jsonResponse(['success'=>false,'error'=>msg('bad_host')],400);
+    // Anti-spam: не даємо забити диск гігантським JSON (бот може слати сміття в save_cache).
+    $rawLen = strlen(json_encode($cacheData));
+    if ($rawLen > 5 * 1024 * 1024) jsonResponse(['success'=>false,'error'=>msg('too_large')],413);
+    if (isset($cacheData['pages']) && is_array($cacheData['pages']) && count($cacheData['pages']) > 20000) jsonResponse(['success'=>false,'error'=>msg('too_large')],413);
+    if (isset($cacheData['linksMap']) && is_array($cacheData['linksMap']) && count($cacheData['linksMap']) > 100000) jsonResponse(['success'=>false,'error'=>msg('too_large')],413);
+    // Ліміт кількості файлів кешу (захист від спаму тисячами хостів).
+    $files = @glob(CACHE_DIR . '/site_*.json');
+    if ($files && count($files) > 500 && !is_file(cacheFile($h))) jsonResponse(['success'=>false,'error'=>msg('rate_limited')],429);
     cacheSet($h, $cacheData);
     jsonResponse(['success'=>true,'host'=>$h]);
 }
 if ($action === 'clear_cache') {
+    rateLimitCheck('clear_cache');
     $host = trim($input['host'] ?? $input['site_url'] ?? '');
     if ($host) {
         $p = parse_url(normalizeUrl($host));
         $h = $p['host'] ?? $host;
+        if (!validCacheHost($h)) jsonResponse(['success'=>false,'error'=>msg('bad_host')],400);
         cacheClear($h);
         jsonResponse(['success'=>true,'cleared'=>$h]);
     } else {
@@ -337,16 +472,31 @@ if ($action === 'clear_cache') {
     }
 }
 if ($action === 'clear_all_cache') {
+    // Небезпечна дія для спамерів (будь-хто міг стерти весь кеш) — залишаємо, але з жорстким лімітом.
+    rateLimitCheck('clear_all_cache');
     $n = cacheClearAll();
     jsonResponse(['success'=>true,'cleared'=>$n]);
 }
 
 if ($action === 'parse_sitemap') {
+    rateLimitCheck('parse_sitemap');
+    // Honeypot: легітимний JS шле hp='' (приховане поле), бот заповнить — відхиляємо.
+    $hp = trim((string)($input['hp'] ?? $input['website'] ?? ''));
+    if ($hp !== '') jsonResponse(['success' => false, 'error' => msg('spam_detected')], 400);
+    // Time-trap: форма має "пожити" ≥2с перед сабмітом. JS шле ts (ms). Відсутній ts = старий клієнт → пропускаємо.
+    if (isset($input['ts']) && is_numeric($input['ts'])) {
+        $ageSec = microtime(true) - ((float)$input['ts'] / 1000);
+        if ($ageSec >= 0 && $ageSec < 2) jsonResponse(['success' => false, 'error' => msg('too_fast')], 429);
+    }
     $siteUrl = trim($input['url'] ?? '');
     if (empty($siteUrl)) jsonResponse(['success' => false, 'error' => msg('need_url')], 400);
+    if (strlen($siteUrl) > 512) jsonResponse(['success' => false, 'error' => msg('bad_url')], 400);
     $siteUrl = normalizeUrl($siteUrl);
     $parsed = parse_url($siteUrl);
     if (empty($parsed['host'])) jsonResponse(['success' => false, 'error' => msg('bad_url')], 400);
+    // SSRF-guard: не даємо використовувати сервер як проксі для скану внутрішньої мережі.
+    $blockReason = '';
+    if (isBlockedUrl($siteUrl, $blockReason)) jsonResponse(['success' => false, 'error' => msg('blocked_url')], 403);
 
     $base = $parsed['scheme'] . '://' . $parsed['host'];
     // also keep port if exists
@@ -420,8 +570,12 @@ if ($action === 'parse_sitemap') {
 }
 
 if ($action === 'scan_page') {
+    rateLimitCheck('scan_page');
     $pageUrl = trim($input['page_url'] ?? $input['url'] ?? '');
     if (empty($pageUrl)) jsonResponse(['success' => false, 'error' => msg('need_page')], 400);
+    if (strlen($pageUrl) > 2048) jsonResponse(['success' => false, 'error' => msg('bad_url')], 400);
+    $blockReason = '';
+    if (isBlockedUrl($pageUrl, $blockReason)) jsonResponse(['success' => false, 'error' => msg('blocked_url')], 403);
     // Small delay server-side to be polite
     usleep(100000); // 100ms
     $res = fetchUrl($pageUrl, false, 12);
@@ -458,8 +612,12 @@ if ($action === 'scan_page') {
 }
 
 if ($action === 'check_link') {
+    rateLimitCheck('check_link');
     $linkUrl = trim($input['link_url'] ?? $input['url'] ?? '');
     if (empty($linkUrl)) jsonResponse(['success' => false, 'error' => msg('need_link')], 400);
+    if (strlen($linkUrl) > 2048) jsonResponse(['success' => false, 'error' => msg('bad_url')], 400);
+    $blockReason = '';
+    if (isBlockedUrl($linkUrl, $blockReason)) jsonResponse(['success' => false, 'error' => msg('blocked_url')], 403);
     // Шаринги не перевіряємо — вони дають хибні 404
     if (isShareLink($linkUrl)) {
         jsonResponse([

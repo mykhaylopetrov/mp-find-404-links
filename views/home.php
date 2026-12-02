@@ -39,6 +39,7 @@ if (!empty($_GET['site'])) {
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="<?= $e($base) ?>/assets/css/style.css">
 <link rel="icon" href="<?= $e($base) ?>/assets/img/logo-512x512.png">
+<style>.hp-field{position:absolute!important;left:-9999px!important;top:auto!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important}</style>
 <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 </head>
 <body>
@@ -82,8 +83,11 @@ if (!empty($_GET['site'])) {
                 <span class="input-icon" aria-hidden="true">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/><path d="M11 8v6"/></svg>
                 </span>
-                <input id="siteUrl" class="input" type="text" placeholder="<?= $e($t['site_placeholder']) ?>" value="<?= $e($prefillSite) ?>" required spellcheck="false" inputmode="url">
+                <input id="siteUrl" class="input" type="text" placeholder="<?= $e($t['site_placeholder']) ?>" value="<?= $e($prefillSite) ?>" required spellcheck="false" inputmode="url" maxlength="253" autocomplete="url">
               </div>
+              <!-- Anti-spam honeypot: люди не бачать і не заповнюють, боти заповнюють. Перевірка в api.php (hp) + time-trap (form_ts). -->
+              <input type="text" id="website" name="website" class="hp-field" tabindex="-1" autocomplete="off" aria-hidden="true" spellcheck="false">
+              <input type="hidden" id="formTs" name="form_ts" value="">
               <button id="scanBtn" class="btn btn-primary" type="submit">
                 <span id="scanBtnText"><?= $e($t['submit']) ?></span>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>

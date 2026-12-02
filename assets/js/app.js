@@ -43,7 +43,10 @@ const els = {
   kpiLimit: $('#kpiLimit'),
   skipExternal: $('#skipExternal'),
   langLink: $('#langLink'),
+  hp: $('#website'),
+  formTs: $('#formTs'),
 };
+let lastSubmitAt = 0;
 
 let state = {
   running: false,
@@ -556,7 +559,7 @@ async function runScan(siteUrl){
     log(t('log_search') + ' ' + siteUrl);
     const rawLimit = els.pageLimit.value;
     const limit = rawLimit === '0' ? 0 : (parseInt(rawLimit,10) || 500);
-    const sitemapData = await api('parse_sitemap', {url: siteUrl, limit}, state.abortController.signal);
+    const sitemapData = await api('parse_sitemap', {url: siteUrl, limit, hp: (els.hp && els.hp.value) || '', ts: els.formTs ? Number(els.formTs.value) || Date.now() : Date.now()}, state.abortController.signal);
     if(state.stopped) throw new Error(t('err_stopped'));
     if(!sitemapData.success) throw new Error(sitemapData.error);
     state.pages = sitemapData.pages || [];
@@ -849,6 +852,14 @@ async function runScan(siteUrl){
 // Events
 els.form.addEventListener('submit', (e)=>{
   e.preventDefault();
+  // Client-side anti-spam: honeypot + клієнтський тротлінг (сервер все одно перевіряє).
+  if (els.hp && els.hp.value) {
+    els.sitemapInfo.innerHTML = `<div class="alert alert-error">${t('err_enter_url')}</div>`;
+    return;
+  }
+  const nowTs = Date.now();
+  if (nowTs - lastSubmitAt < 3000) return; // не даємо дабл-кліком спамити parse_sitemap
+  lastSubmitAt = nowTs;
   const raw = els.url.value.trim();
   const url = normalizeUrl(raw);
   if(!url){
@@ -982,6 +993,14 @@ window.addEventListener('beforeunload', ()=>{
     try{ saveCache(state.host); }catch{}
   }
 });
+
+// Anti-spam: honeypot + time-trap. formTs ставиться при завантаженні сторінки,
+// сервер відхиляє сабміт молодший за ~2с (бот) і будь-який із заповненим #website.
+if (els.formTs && !els.formTs.value) els.formTs.value = String(Date.now());
+if (els.hp) {
+  // Якщо браузер автозаповнив приховане поле — очищаємо, щоб не блокувати людей.
+  if (els.hp.value) els.hp.value = '';
+}
 
 // Demo preset
 document.addEventListener('click', (e)=>{
