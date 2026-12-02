@@ -2,6 +2,9 @@
 cache/*.json
 cache/*.log
 
+# Токен власника (повне очищення кешу) — не комітимо
+admin_token.php
+
 # OS / editors
 Thumbs.db
 .DS_Store

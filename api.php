@@ -27,6 +27,8 @@ define('CACHE_DIR', __DIR__ . '/cache');
 define('CACHE_TTL', 86400 * 7); // 7 днів для кешу сайту
 if (!is_dir(CACHE_DIR)) @mkdir(CACHE_DIR, 0775, true);
 
+require_once __DIR__ . '/admin_auth.php';
+
 function cacheKey($host) {
     return preg_replace('/[^a-z0-9\-\.]/i', '_', strtolower($host));
 }
@@ -195,6 +197,7 @@ $MSG = [
     'too_fast' => ['uk' => 'Форма надіслана занадто швидко. Спробуйте ще раз.', 'en' => 'Form submitted too fast. Please try again.'],
     'too_large' => ['uk' => 'Дані кешу завеликі. Запит відхилено.', 'en' => 'Cache data is too large. Request rejected.'],
     'bad_host' => ['uk' => 'Невірний host', 'en' => 'Invalid host'],
+    'forbidden' => ['uk' => 'Доступ заборонено.', 'en' => 'Forbidden.'],
 ];
 function msg($key) {
     global $MSG, $lang;
@@ -480,8 +483,14 @@ if ($action === 'clear_cache') {
     }
 }
 if ($action === 'clear_all_cache') {
-    // Небезпечна дія для спамерів (будь-хто міг стерти весь кеш) — залишаємо, але з жорстким лімітом.
+    // Лише власник сервісу: потрібен секретний admin-токен.
+    // Публічної кнопки в інтерфейсі немає; токен передається як admin_token.
     rateLimitCheck('clear_all_cache');
+    $provided = (string)($input['admin_token'] ?? $input['admin'] ?? $_GET['admin'] ?? '');
+    $expected = mp404_get_admin_token();
+    if ($provided === '' || $expected === '' || !hash_equals($expected, $provided)) {
+        jsonResponse(['success' => false, 'error' => msg('forbidden')], 403);
+    }
     $n = cacheClearAll();
     jsonResponse(['success'=>true,'cleared'=>$n]);
 }

@@ -6,6 +6,12 @@ const LANG = window.APP_LANG || document.documentElement.lang || 'uk';
 const STR = window.I18N || {};
 const t = (k) => (STR[k] !== undefined ? STR[k] : k);
 const LOCALE = LANG === 'en' ? 'en-GB' : 'uk-UA';
+// Admin-режим (повне очищення кешу — лише для власника).
+// Кнопка «Весь кеш» рендериться PHP тільки при валідному ?admin=ТОКЕН,
+// токен сюди підставляє сервер як window.ADMIN_TOKEN. Без нього
+// btnClearAllCache в DOM взагалі відсутній, а API відхилить запит (403).
+const ADMIN_TOKEN = window.ADMIN_TOKEN || '';
+const IS_ADMIN = !!window.IS_ADMIN && ADMIN_TOKEN !== '';
 // Універсальний шлях до API: задає PHP (window.API_URL, враховує підпапку),
 // фолбек — виводимо з URL самого app.js, тому працює і в корені, і в підкаталозі.
 const API_URL = window.API_URL || (()=>{ try{ const u=new URL(document.currentScript && document.currentScript.src || '', location.href); return u.pathname.replace(/\/assets\/js\/app\.js$/, '/api.php'); }catch{ return 'api.php'; } })();
@@ -157,7 +163,7 @@ function updateCacheButtons(){
   const raw = els.url.value.trim();
   if(!raw){
     els.btnClearCache.style.display='none';
-    els.btnClearAllCache.style.display='none';
+    if(els.btnClearAllCache) els.btnClearAllCache.style.display='none';
     els.cacheInfo.style.display='none';
     syncLangLink();
     return;
@@ -166,25 +172,37 @@ function updateCacheButtons(){
   const has = loadCacheSync(host);
   if(has){
     els.btnClearCache.style.display='inline-flex';
-    els.btnClearAllCache.style.display='inline-flex';
+    if(els.btnClearAllCache && IS_ADMIN) els.btnClearAllCache.style.display='inline-flex';
     renderCacheInfo(host, has);
   } else {
     els.btnClearCache.style.display='none';
-    // show all cache button if any cache exists
-    const any = Object.keys(localStorage).some(k=>k.startsWith('mp404_cache_'));
-    els.btnClearAllCache.style.display = any ? 'inline-flex' : 'none';
+    // Повне очищення — лише для власника, звичайним відвідувачам кнопку не показуємо взагалі.
+    if(els.btnClearAllCache) els.btnClearAllCache.style.display = (IS_ADMIN && hasAnyCache()) ? 'inline-flex' : 'none';
     els.cacheInfo.style.display='none';
   }
   syncLangLink();
 }
+function hasAnyCache(){
+  try{ return Object.keys(localStorage).some(k=>k.startsWith('mp404_cache_')); }catch{ return false; }
+}
 
 // Перехід між мовами (UK↔EN) не губить сайт і кеш: кеш спільний (ключ за host),
 // а введений URL тягнеться через ?site= та mp404_last_url.
+// Admin-режим зберігаємо: ?admin=ТОКЕН додаємо до LANG_URL, щоб власник не вилітав з адмінки.
 const LANG_URL = window.LANG_URL || './';
 function syncLangLink(){
   if(!els.langLink) return;
   const raw = els.url.value.trim();
-  els.langLink.href = raw ? (LANG_URL + '?site=' + encodeURIComponent(raw)) : LANG_URL;
+  let base = LANG_URL;
+  try{
+    const u = new URL(base, location.href);
+    if(raw) u.searchParams.set('site', raw);
+    if(IS_ADMIN && ADMIN_TOKEN) u.searchParams.set('admin', ADMIN_TOKEN);
+    // зберегти відносний вигляд: pathname + search
+    els.langLink.href = u.pathname + (u.search ? u.search : '') + (u.hash ? u.hash : '');
+  }catch{
+    els.langLink.href = raw ? (LANG_URL + '?site=' + encodeURIComponent(raw)) : LANG_URL;
+  }
 }
 function rememberLastUrl(url){
   try{ if(url) localStorage.setItem('mp404_last_url', url); }catch{}
@@ -1127,10 +1145,12 @@ els.btnClearCache.addEventListener('click', ()=>{
   }
 });
 
+if(els.btnClearAllCache){
 els.btnClearAllCache.addEventListener('click', ()=>{
+  if(!IS_ADMIN || !ADMIN_TOKEN) return;
   if(!confirm(t('confirm_all'))) return;
   const nLocal = clearAllCaches();
-  api('clear_all_cache', {}).then(r=> {
+  api('clear_all_cache', {admin_token: ADMIN_TOKEN}).then(r=> {
     log(`${t('all_cleared')} ${nLocal}, ${t('on_server')} ${r.cleared||0}`, 'ok');
     els.cacheInfo.innerHTML=`<div class="alert alert-ok">${t('all_done')}</div>`;
     setTimeout(()=> els.cacheInfo.style.display='none', 2000);
@@ -1140,6 +1160,7 @@ els.btnClearAllCache.addEventListener('click', ()=>{
     updateCacheButtons();
   });
 });
+}
 
 els.url.addEventListener('input', updateCacheButtons);
 els.url.addEventListener('change', updateCacheButtons);
@@ -1166,7 +1187,7 @@ if (els.url.value.trim()) {
         if (cur && getHostFromUrl(normalizeUrl(cur)) === h0) {
           renderCacheInfo(h0, data);
           els.btnClearCache.style.display = 'inline-flex';
-          els.btnClearAllCache.style.display = 'inline-flex';
+          if(els.btnClearAllCache && IS_ADMIN) els.btnClearAllCache.style.display = 'inline-flex';
         }
       }).catch(()=>{});
     }

@@ -5,6 +5,11 @@ if (!isset($t) || !isset($lang)) { http_response_code(500); exit('lang missing')
 $e = function($s){ return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); };
 // Базовий URL-шлях проєкту: працює і в корені домену (/), і в підпапці (/mp-find-404-links/).
 // UK entry: SCRIPT_NAME=.../index.php → dirname; EN entry: .../en/index.php → dirname(dirname).
+// Повне очищення кешу — лише для власника: кнопка «Весь кеш» рендериться
+// тільки при валідному ?admin=ТОКЕН (див. admin_auth.php / admin_token.php).
+require_once dirname(__DIR__) . '/admin_auth.php';
+$isAdmin = mp404_is_admin();
+$adminToken = $isAdmin ? mp404_get_admin_token() : '';
 $scriptDir = str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/'));
 $base = ($lang === 'en') ? dirname($scriptDir) : $scriptDir;
 if ($base === '/' || $base === '.' || $base === '\\') $base = '';
@@ -13,6 +18,7 @@ $homeUrl = $base . '/';
 $enUrl = $base . '/en/';
 $otherLang = ($lang === 'uk') ? 'en' : 'uk';
 $otherUrl = ($lang === 'uk') ? $enUrl : $homeUrl;
+if ($isAdmin) $otherUrl .= '?admin=' . urlencode($adminToken);
 $selfUrl = ($lang === 'uk') ? $homeUrl : $enUrl;
 $brandUrl = ($lang === 'en') ? 'https://thepetrov.com/en/' : 'https://thepetrov.com';
 $year = date('Y');
@@ -125,7 +131,9 @@ if (!empty($_GET['site'])) {
               </label>
               <button type="button" id="btnClear" class="btn btn-ghost btn-sm"><?= $e($t['btn_clear']) ?></button>
               <button type="button" id="btnClearCache" class="btn btn-ghost btn-sm" title="<?= $e($t['btn_clear_cache_title']) ?>" style="display:none"><?= $e($t['btn_clear_cache']) ?></button>
+              <?php if ($isAdmin): ?>
               <button type="button" id="btnClearAllCache" class="btn btn-ghost btn-sm" title="<?= $e($t['btn_clear_all_title']) ?>" style="display:none"><?= $e($t['btn_clear_all']) ?></button>
+              <?php endif; ?>
             </div>
             <div id="cacheInfo" style="display:none"></div>
             <div class="option-info" id="internalInfo">
@@ -286,6 +294,8 @@ if (!empty($_GET['site'])) {
   window.LANG_URL = <?= json_encode($otherUrl, JSON_UNESCAPED_SLASHES) ?>;
   window.DELAY_UNIT = <?= json_encode($t['delay_unit']) ?>;
   window.I18N = <?= json_encode($t['js'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?>;
+  window.ADMIN_TOKEN = <?= json_encode($isAdmin ? $adminToken : '', JSON_UNESCAPED_SLASHES) ?>;
+  window.IS_ADMIN = <?= $isAdmin ? 'true' : 'false' ?>;
 </script>
 <script src="<?= $e($base) ?>/assets/js/app.js"></script>
 <script>
